@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3 — 2026-11-12
+
+- 声明口径统一：`engines.dsh` 收紧为 `>=0.2.1-rc.2 <0.3.0-0`（原 `>=0.2.0-rc.2`），与两代在用宿主（0.2.1-rc.2 / 0.2.2-rc.1）的实际验证范围一致；上限仍为 `<0.3.0-0`，不对 0.3 作承诺。
+- peer 说明：本插件不 import 任何 `@deepseek-ai/dsh-*` 包，宿主能力全部经 `ctx`（`systemPrompt` / `agentPresets` / `tools` / `slots` / `connection` / `locale` / `logger`）注入，故不新增 peerDependencies；版本门禁由 `engines.dsh` 单独决定。
+- 行为零变化：本版不含代码改动；0.1.2 的路由修复（`0a8868b`）随本 tag 一并发布。已在 DSH 0.2.2-rc.1 实测加载（`fiberPhase=active`）。
+
 ## 0.1.2 — 2026-10-28
 
 - 修复模型层按“Agent 创建时的应用默认模型”而不是会话实际路由匹配：`assemblyFacts` 改为读取 `system-prompt/assemble` waterfall 之后的 `provider`/`model` 变量（会话模型选择已在该 waterfall 内覆写），仅在装配未声明路由时回退 `agent.options`。修掉 `gpt-6.1-sol` 会话命中弱模型段、`deepseek-v4.1-flash` 会话命中 sol 段的镜像错配。详见 `docs/decisions/DSR-008`。
