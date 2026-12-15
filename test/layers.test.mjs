@@ -134,8 +134,8 @@ const custom = (id, content, extra = {}) => ({ id: `custom:${id}`, content, ...e
     { name: 'B', text: 'native B', interpolate: false },
   ])
   assert.deepEqual(result.sections, [
-    { name: 'A', text: 'replaced', interpolate: true },
-    { name: 'B', text: 'native B', interpolate: false },
+    { name: 'A', text: 'replaced', interpolate: true, order: 0 },
+    { name: 'B', text: 'native B', interpolate: false, order: 1 },
   ])
 })
 
@@ -211,4 +211,16 @@ test('PowerShell condition is exact and unknown tool availability does not match
   assert.deepEqual(names(run([document], native('A'), { powershell: true })), ['A', 'custom:pwsh'])
   assert.deepEqual(names(run([document], native('A'), { powershell: false })), ['A'])
   assert.deepEqual(names(run([document], native('A'), {})), ['A'])
+})
+
+test('0.3 assembly section order is dense and complete/replacement/retire fields pass through', () => {
+  const nativeSections = [
+    { name: 'A', text: 'A', interpolate: true, order: -1000, complete: true, replacement: 'again' },
+    { name: 'B', text: 'B', order: 100, retire: true },
+  ]
+  const result = composeLayers([doc('global.yaml', 'global', [custom('c', 'C', { position: { after: 'A' } })])], nativeSections, {})
+  assert.deepEqual(result.sections.map(section => [section.name, section.order]), [['A', 0], ['custom:c', 1], ['B', 2]])
+  assert.equal(result.sections[0].complete, true)
+  assert.equal(result.sections[0].replacement, 'again')
+  assert.equal(result.sections[2].retire, true)
 })

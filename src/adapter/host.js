@@ -3,9 +3,9 @@
 import z from '@deepseek-ai/schemastery'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { createHash } from 'node:crypto'
 import { createConfigurationParser } from '../core/configuration.js'
 import { composeLayers } from '../core/layers.js'
+import { applySystemMessage, emptySystemSections, renderedSystemSections, systemSectionsDigest } from '../core/system-sections.js'
 import { ConfigurationFiles } from './files.js'
 import { PromptLayersRuntime } from './runtime.js'
 import { PromptLayersApplication, loadTemplates } from './application.js'
@@ -19,6 +19,28 @@ export const Config = z.object({
   directory: z.string().default(''),
   pollIntervalMs: z.number().min(250).max(30000).default(1000),
 })
+
+/**
+ * Whether this step declares a named tool. In 0.3.0 the step's captured
+ * declarations are the entries its model can call directly; the root registry
+ * may be a PTC root, where ctx.tools only lists run_code. Without a captured
+ * step (diagnostics), read the scope's root entries. An unavailable root reads
+ * as no visible tool.
+ */
+export function toolVisible(ctx, context, agent, name) {
+  const declarations = context?.toolStep?.declarations
+  if (Array.isArray(declarations)) return declarations.some(definition => definition?.name === name)
+  return hasVisibleTool(ctx, name, agent)
+}
+
+function hasVisibleTool(ctx, name, scope) {
+  try {
+    return ctx.tools.getAll(scope).some(definition => definition?.name === name)
+  } catch (error) {
+    if (error?.code === 'TOOL_REGISTRY_UNAVAILABLE' || error?.name === 'ToolRegistryUnavailableError') return false
+    throw error
+  }
+}
 
 /**
  * Extract Agent identity, the route this assembly actually runs on, and
@@ -40,8 +62,8 @@ export function assemblyFacts(ctx, context, assembly) {
   // A live session header without delegation evidence is therefore the root/main Agent.
   const role = header?.origin === 'subagent' || header?.parentSession || depths.some(value => value > 0)
     ? 'delegated' : header === undefined ? undefined : 'main'
-  // The scoped pwsh tool is direct evidence that this Agent can execute PowerShell.
-  const powershell = ctx.tools.get('pwsh', agent) !== undefined
+  // The step's declared entries are direct evidence that this Agent can call PowerShell.
+  const powershell = toolVisible(ctx, context, agent, 'pwsh')
   const route = assemblyRoute(assembly, agent)
   return {
     preset: ctx.agentPresets.composedPreset(agent.ctx),
@@ -89,7 +111,7 @@ export async function apply(ctx, config = {}) {
         // The assembled tool section is the capability source. A preset without
         // pwsh must not be checked with an impossible powershell:true fact, or a
         // conditional PowerShell anchor would be rejected for a tool it cannot see.
-        const powershell = sections.some(section => section.name === 'tool:pwsh')
+        const powershell = sections.some(section => section.name === 'tool:pwsh' && section.text.trim().length > 0)
         for (const target of [{}, ...targets]) for (const role of ['main', 'delegated']) {
           composeLayers(documents, sections, { ...base, ...target, role, powershell })
         }
@@ -117,15 +139,17 @@ export async function apply(ctx, config = {}) {
     return routes
   }, () => ({
     modelLayers: true,
-    powershell: ctx.tools.get('pwsh') === undefined ? 'unavailable' : 'available',
+    powershell: hasVisibleTool(ctx, 'pwsh') ? 'available' : 'unavailable',
     reason: 'Model layers follow the provider/model the assembly is rendered for; a later agent/request override is not observed',
   }))
   const expected = new Map()
+  const systemStates = new Map()
   let polling = false
   const logFailure = error => ctx.logger.warn(`prompt-layers: ${error.message}`)
   ctx.effect(() => async () => {
     runtime.dispose()
     expected.clear()
+    systemStates.clear()
     await files.generated(runtime.status, { observations: [] })
   }, 'prompt-layers.runtime')
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
@@ -133,20 +157,27 @@ export async function apply(ctx, config = {}) {
     if (validating && !context.agent) return assembly
     const result = runtime.assemble(assembly, assemblyFacts(ctx, context, assembly))
     if (context.agent && result !== assembly) {
-      // Keep only hashes and IDs; no prompt bodies enter observation memory.
-      const variables = result.variables
-      const text = result.sections.map(section => section.interpolate === false ? section.text : section.text.replace(/\{\{([a-z][a-z0-9_]*)\}\}/g, (match, key) => variables[key] ?? match)).join('\n\n')
+      // Keep only a structural digest and IDs; no prompt bodies enter observation memory.
+      const expectedSections = renderedSystemSections(result.sections, result.variables)
       if (expected.size >= 64 && !expected.has(context.agent.id)) expected.delete(expected.keys().next().value)
-      expected.set(context.agent.id, { hash: createHash('sha256').update(text).digest('hex'), revision: runtime.snapshot?.revision })
+      expected.set(context.agent.id, {
+        hash: systemSectionsDigest(expectedSections),
+        complete: result.sections.some(section => section.complete === true),
+        revision: runtime.snapshot?.revision,
+      })
     }
     return result
   }, { prepend: true })
   ctx.on('session/event', (session, event) => {
+    if (event.type !== 'system/message' && event.type !== 'compaction/summary') return
+    const state = applySystemMessage(systemStates.get(session.id) ?? emptySystemSections(), event)
+    if (systemStates.size >= 64 && !systemStates.has(session.id)) systemStates.delete(systemStates.keys().next().value)
+    systemStates.set(session.id, state)
     if (event.type !== 'system/message') return
     const expectation = expected.get(session.id)
     if (!expectation) return
-    const text = event.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
-    const same = createHash('sha256').update(text).digest('hex') === expectation.hash
+    const same = !state.needsRebuild && state.complete === expectation.complete
+      && systemSectionsDigest(state.sections.values()) === expectation.hash
     runtime.record({ phase: same ? 'committed' : 'suppressed-or-changed', revision: expectation.revision })
     runtime.publish().catch(logFailure)
   })
