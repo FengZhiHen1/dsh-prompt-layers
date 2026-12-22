@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.4 — 2026-12-15
+
+- 适配 DSH 0.3.0-rc.2：`engines.dsh` 改为 `>=0.3.0-rc.2 <0.4.0-0`（不再承诺 0.2.x），`engines.node` 对齐为 `^24.22.3 || >=26.13.1`，`@deepseek-ai/schemastery` 升至 `^3.20.0`。
+- 系统提示词消费按 0.3.0 的章节增量语义改写：`system/message` 的 `source.sections` 按 `contentIndex`/`noticeIndex` 折叠 active/retired/reset，再与本次装配的 section 摘要比较，替代旧的整条消息全文哈希；装配输出带 0.3 的 `order` 并透传 `complete`/`replacement`/`retire`。
+- `ctx.tools.get(name, scope)` 的旧可见性读取改为步骤的 `toolStep.declarations`（无步骤时用 `ctx.tools.getAll(scope)` 兜底）；无根注册表时按不可见处理。
+- 边界：未在 DSH 0.3.0 的完整实例中实际加载；仅在隔离安装的 npm 0.3.0-rc.2 组件包上做进程内契约测试。新增 0.3 源码形状的纯函数回归测试。
+
 ## 0.1.3 — 2026-11-12
 
 - 声明口径统一：`engines.dsh` 收紧为 `>=0.2.1-rc.2 <0.3.0-0`（原 `>=0.2.0-rc.2`），与两代在用宿主（0.2.1-rc.2 / 0.2.2-rc.1）的实际验证范围一致；上限仍为 `<0.3.0-0`，不对 0.3 作承诺。

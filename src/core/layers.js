@@ -99,9 +99,9 @@ export function validateDocuments(documents) {
 /**
  * Compose native sections and matching global/provider/model layers into an ordered result.
  * @param {Array<{path: string, data: object}>} documents - validated parsed layer documents.
- * @param {Array<{name: string, text: string, interpolate?: boolean, managed?: boolean}>} nativeSections - native section sequence.
+ * @param {Array<{name: string, text: string, interpolate?: boolean, order?: number, complete?: boolean, replacement?: string, retire?: boolean}>} nativeSections - native section sequence.
  * @param {{provider?: string, model?: string, preset?: string, role?: 'main'|'delegated', powershell?: boolean}} facts - observed request facts.
- * @returns {{sections: Array<{name: string, text: string, interpolate: boolean}>, index: Array<object>}} composed sections and structural index.
+ * @returns {{sections: Array<{name: string, text: string, interpolate: boolean, order: number, complete?: boolean, replacement?: string, retire?: boolean}>, index: Array<object>}} composed sections and structural index.
  * @throws {Error} when inputs, managed overrides, or strict anchor constraints are invalid.
  */
 export function composeLayers(documents, nativeSections, facts) {
@@ -172,10 +172,15 @@ export function composeLayers(documents, nativeSections, facts) {
 
   const activeNodes = nodes.filter(node => node.enabled && nodeMatches(node, facts))
   const ordered = expandAnchorTree(activeNodes)
-  const sections = ordered.map(node => ({
+  const sections = ordered.map((node, position) => ({
     name: node.name,
     text: node.text,
     interpolate: node.interpolate,
+    // 0.3.0 AssembledSection.order is required: this sequence is the canonical prompt order.
+    order: position,
+    ...(node.complete === true ? { complete: true } : {}),
+    ...(node.replacement !== undefined ? { replacement: node.replacement } : {}),
+    ...(node.retire === true ? { retire: true } : {}),
   }))
   const resultIndex = ordered.map((node, position) => ({
     name: node.name,
@@ -259,6 +264,9 @@ function createNativeNode(section) {
     sources: [],
     originPath: `native:${section.name}`,
     originId: section.name,
+    ...(section.complete === true ? { complete: true } : {}),
+    ...(section.replacement !== undefined ? { replacement: section.replacement } : {}),
+    ...(section.retire === true ? { retire: true } : {}),
   }
 }
 

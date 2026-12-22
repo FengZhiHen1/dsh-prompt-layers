@@ -38,7 +38,7 @@ test('package templates remain inert until explicit import and import uses ordin
 
 test('the package version line is the current release', async () => {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
-  assert.equal(manifest.version, '0.1.3')
+  assert.equal(manifest.version, '0.1.4')
 })
 
 test('the package-root icon is exported and valid', async () => {

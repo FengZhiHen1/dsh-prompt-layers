@@ -1,14 +1,15 @@
-// runtime-v1 — independent gate against an installed DSH 0.2.x runtime.
+// runtime-v1 — independent gate against an installed DSH 0.3.0 runtime.
 // Contract under test (black box, no private host access):
 //   1. PromptLayersRuntime applies provider/model candidates to the Agent route visible at
 //      assembly and keeps the previous complete snapshot when a candidate is invalid.
 //   2. The real SystemPrompt registry accepts the Host composition: order, interpolate:false,
 //      complete suppression, native multi-complete failure, and dispose rollback.
 //   3. The Host wiring (injected connection stub, empty or stubbed preset roster) exposes
-//      activation status and records committed vs suppressed-or-changed from real session events.
-//   4. Late request routing cannot rebuild the prompt: the model layer follows the declared
-//      route, and the installed agent-loop source order is asserted instead of booting a full
-//      agent stack. A request-level route override remains a documented limitation.
+//      activation status and records committed vs suppressed-or-changed from 0.3.0's
+//      section-delta system/message events.
+//   4. The installed agent-loop calls systemUpdates inside the retry loop instead of
+//      re-rendering: the model layer follows the declared route; a request-level route
+//      override remains a documented limitation.
 // Everything writable stays under <repo>/tmp/prompt-layers-runtime-v1 and is removed afterwards.
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -23,8 +24,8 @@ import { composeLayers } from '../src/core/layers.js'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const REPO = resolve(HERE, '..')
 const TMP = resolve(REPO, 'tmp', 'prompt-layers-runtime-v1')
-/** Verified contract generations; the anchors below were re-read on each. */
-const GENERATIONS = ['0.2.1-rc.2', '0.2.0-rc.2']
+/** Verified contract generation; the anchors below were re-read on it. */
+const GENERATIONS = ['0.3.0-rc.2']
 
 after(() => {
   rmSync(TMP, { recursive: true, force: true })
@@ -65,8 +66,12 @@ const runtime = await (async () => {
   try {
     const cordis = findPackage(root, '@deepseek-ai/cordis')
     const systemPrompt = findPackage(root, '@deepseek-ai/dsh-system-prompt')
-    if (!cordis || !systemPrompt) {
-      return { ok: false, reason: 'no @deepseek-ai/cordis or @deepseek-ai/dsh-system-prompt under node_modules/.pnpm' }
+    const sessionData = findPackage(root, '@deepseek-ai/dsh-session-data-persisted')
+    const sessionProjection = findPackage(root, '@deepseek-ai/dsh-session-projection')
+    const sessionStore = findPackage(root, '@deepseek-ai/dsh-session-store')
+    const llm = findPackage(root, '@deepseek-ai/dsh-llm')
+    if (!cordis || !systemPrompt || !sessionData || !sessionProjection || !sessionStore || !llm) {
+      return { ok: false, reason: 'no @deepseek-ai/cordis, dsh-system-prompt, dsh-session-data-persisted or dsh-session-projection under node_modules/.pnpm' }
     }
     const versions = JSON.parse(readFileSync(join(systemPrompt, 'package.json'), 'utf8')).version
     if (!GENERATIONS.includes(versions)) return { ok: false, reason: `runtime is ${versions}, this gate targets ${GENERATIONS.join(' or ')}` }
@@ -76,6 +81,10 @@ const runtime = await (async () => {
       root,
       cordis: await import(pathToFileURL(entryOf(cordis)).href),
       systemPrompt: await import(pathToFileURL(entryOf(systemPrompt)).href),
+      sessionData: await import(pathToFileURL(entryOf(sessionData)).href),
+      sessionProjection: await import(pathToFileURL(entryOf(sessionProjection)).href),
+      sessionStore: await import(pathToFileURL(entryOf(sessionStore)).href),
+      llm: await import(pathToFileURL(entryOf(llm)).href),
       agentLoopEntry: agentLoop === undefined ? undefined : entryOf(agentLoop),
       version: versions,
     }
@@ -117,6 +126,8 @@ async function hostHarness(name, files, options = {}) {
   const state = { preset: options.preset, tools: options.tools ?? {} }
   const ctx = new (runtime.cordis.Context)()
   try {
+    await ctx.plugin(runtime.sessionData.default)
+    await ctx.plugin(runtime.sessionProjection.default)
     await ctx.plugin(runtime.systemPrompt.default, {
       personaPrefix: 'PERSONA-PREFIX',
       personaSuffix: 'PERSONA-SUFFIX',
@@ -140,6 +151,7 @@ async function hostHarness(name, files, options = {}) {
     }))
     await ctx.plugin(stubService('tools', {
       get: (toolName) => state.tools[toolName],
+      getAll: () => Object.values(state.tools),
     }))
     await ctx.plugin(hostPlugin, { directory, pollIntervalMs: 30000 })
     const view = async () => {
@@ -148,7 +160,8 @@ async function hostHarness(name, files, options = {}) {
       const response = await route.fetch(new Request('http://localhost/api/prompt-layers'))
       return response.json()
     }
-    return { ctx, directory, view, state }
+    const sessionFor = async (id) => runtime.sessionStore.Session.fromData(await ctx.sessionData.create(id), { mode: 'create' })
+    return { ctx, directory, view, state, sessionFor }
   } catch (error) {
     await ctx.fiber.dispose()
     throw error
@@ -182,7 +195,41 @@ const PROVIDER_LAYER = [
   '',
 ].join('\n')
 
+/** Append the assembly's section-delta message through a real Session log and deliver it. */
+function appendSystemMessage(harness, session, assembly) {
+  const appended = session.append('system/message', { turn: 1, step: 1, message: systemMessageFor(assembly).data.message }, { surfaceOp: 'append' })
+  harness.ctx.emit('session/event', session, appended)
+}
+
 const sectionNames = (assembly) => assembly.sections.map((section) => section.name)
+
+/** A 0.3.0 section-delta system/message that admits the assembly's full current section list. */
+function systemMessageFor(assembly) {
+  const content = []
+  const sections = []
+  for (const section of assembly.sections) {
+    if (section.retire === true) continue
+    const text = (section.interpolate === false
+      ? section.text
+      : section.text.replace(/\{\{([a-z][a-z0-9_]*)\}\}/g, (match, key) => assembly.variables[key] ?? match)).trim()
+    sections.push({ name: section.name, order: section.order, state: 'active', contentIndex: content.length })
+    content.push({ type: 'text', text })
+  }
+  return {
+    type: 'system/message',
+    data: {
+      message: runtime.llm.createMessage({
+        role: 'system',
+        content,
+        source: {
+          kind: 'system-prompt',
+          sections,
+          ...(assembly.sections.some((section) => section.complete === true) ? { complete: true } : {}),
+        },
+      }),
+    },
+  }
+}
 
 // ---------------------------------------------------------------- pure runtime
 
@@ -270,11 +317,8 @@ test('real assembly accepts Host layers: position, interpolate:false, and variab
     assert.match(rendered, /LITERAL \{\{model\}\} KEEP/)
     assert.match(rendered, /ON stub-model/)
 
-    // The same rendered text committed as a session system message is observed as committed.
-    harness.ctx.emit('session/event', { id: agent.id }, {
-      type: 'system/message',
-      data: { message: { content: [{ type: 'text', text: rendered }] } },
-    })
+    // The same assembly's section-delta system message is observed as committed.
+    appendSystemMessage(harness, await harness.sessionFor(agent.id), assembly)
     const view = await harness.view()
     assert.equal(view.status.phase, 'active')
     assert.equal(view.status.modelLayers, 'declared-route')
@@ -334,10 +378,7 @@ test('a real complete section wins over the composed layers and is observed as s
     const assembly = await harness.ctx.systemPrompt.assemble({ agent, scope: agent })
     assert.deepEqual(sectionNames(assembly), ['test:complete'])
 
-    harness.ctx.emit('session/event', { id: agent.id }, {
-      type: 'system/message',
-      data: { message: { content: [{ type: 'text', text: 'EXACT ONLY' }] } },
-    })
+    appendSystemMessage(harness, await harness.sessionFor(agent.id), assembly)
     const view = await harness.view()
     assert.ok(
       view.observations.some((entry) => entry.phase === 'suppressed-or-changed'),
@@ -375,10 +416,7 @@ test('a later prepended listener can replace sections and the commit observation
     assert.ok(!sectionNames(assembly).includes('custom:literal'))
     assert.ok(sectionNames(assembly).includes('custom:interpolated'))
 
-    harness.ctx.emit('session/event', { id: agent.id }, {
-      type: 'system/message',
-      data: { message: { content: [{ type: 'text', text: runtime.systemPrompt.renderPrompt(assembly) }] } },
-    })
+    appendSystemMessage(harness, await harness.sessionFor(agent.id), assembly)
     const view = await harness.view()
     assert.ok(
       view.observations.some((entry) => entry.phase === 'suppressed-or-changed'),
@@ -630,18 +668,21 @@ test('a populated preset roster runs the scoped activation gate against real ass
 
 // ------------------------------------------------------------ late-route evidence
 
-test('the installed agent loop renders the prompt before the request waterfall (declared-route caveat)', { skip }, async () => {
+test('the installed agent loop captures toolStep before assembly and applies systemUpdates in the request loop (declared-route caveat)', { skip }, async () => {
   assert.ok(runtime.agentLoopEntry, 'the runtime ships @deepseek-ai/dsh-agent-loop')
   const source = readFileSync(runtime.agentLoopEntry, 'utf8')
-  const render = source.indexOf('const renderedPrompt = renderPrompt(assembly);')
-  const loop = source.indexOf('while (true) {', render)
-  const prepare = source.indexOf('await this.prepareRequest(turn, step, signal)', loop)
-  const project = source.indexOf('this.systemPrompt.project(renderedPrompt', prepare)
-  const dispatch = source.indexOf('agent/request', prepare)
-  assert.ok(render > 0, 'the step renders the assembled prompt')
-  assert.ok(loop > render, 'the render happens before the retry loop')
+  const capture = source.indexOf('const toolStep = ToolStep.capture(this.loopCtx.tools, this)')
+  const assemble = source.indexOf('this.loopCtx.systemPrompt.assemble(')
+  const loop = source.indexOf('while (true) {', assemble)
+  const updates = source.indexOf('assembly.systemUpdates(!firstAttempt)', loop)
+  const prepare = source.indexOf('await this.prepareRequest(turn, step, decision.selection, signal)', loop)
+  const build = source.indexOf('this.buildRequest(', updates)
+  assert.ok(capture > 0, 'the step captures its tool declarations')
+  assert.ok(assemble > capture, 'toolStep is captured before assembly')
+  assert.ok(loop > assemble, 'assembly happens before the retry loop')
+  assert.ok(updates > loop, 'systemUpdates runs inside the retry loop')
   assert.ok(prepare > loop, 'request preparation runs inside the loop')
-  assert.ok(project > prepare, 'projection consumes the pre-route rendered prompt')
-  assert.ok(dispatch > prepare, 'the agent/request waterfall runs inside prepareRequest')
+  assert.ok(build > updates, 'the request is built after the section updates are appended')
   assert.equal(source.split('systemPrompt.assemble(').length - 1, 1, 'exactly one assembly point per loop')
+  assert.equal(source.split('assembly.systemUpdates(').length - 1, 1, 'exactly one section-update point per step attempt')
 })
