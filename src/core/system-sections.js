@@ -1,49 +1,6 @@
-// system-sections — read DSH 0.3 section-delta system messages into effective prompt state.
+// system-sections — structural digests for the Host's committed system-section state.
 // Boundary: comparison only; callers hash the structure and never keep prompt bodies in observations.
 import { createHash } from 'node:crypto'
-
-/** Initial committed state for a Session (the Host's SectionAdmissions initial value). */
-export function emptySystemSections() {
-  return { sections: new Map(), complete: false, needsRebuild: false }
-}
-
-/** Text block at a source-record index; an absent or non-text block reads as empty. */
-function textAt(message, index) {
-  const block = message?.content?.[index]
-  return block?.type === 'text' ? block.text : ''
-}
-
-/**
- * Apply one Session event to the committed system-section state.
- * A 0.3 system/message carries only its section changes: active records replace
- * one source text (contentIndex), retired records withdraw a source, and reset
- * replaces the whole state. A message without source.sections is a legacy
- * whole-prompt message, which the Host treats as requiring a rebuild.
- * @param {{sections: Map, complete: boolean, needsRebuild: boolean}} state - prior state; not mutated.
- * @param {object} event - Session event of any type.
- * @returns the next state with a new Map.
- */
-export function applySystemMessage(state, event) {
-  if (event?.type === 'compaction/summary') return state.needsRebuild ? state : { ...state, needsRebuild: true }
-  if (event?.type !== 'system/message') return state
-  const message = event.data?.message
-  const source = message?.source
-  if (source?.sections === undefined) return { sections: new Map(), complete: false, needsRebuild: true }
-  if (source.reset !== true && source.sections.length === 0) return state
-  const sections = new Map(source.reset === true ? [] : state.sections)
-  for (const record of source.sections) {
-    if (record.state === 'retired') {
-      sections.delete(record.name)
-      continue
-    }
-    sections.set(record.name, { name: record.name, order: record.order, text: textAt(message, record.contentIndex) })
-  }
-  return {
-    sections,
-    complete: source.complete === true,
-    needsRebuild: source.reset === true ? false : state.needsRebuild,
-  }
-}
 
 /** Stable structural digest for comparing a committed state with the expected assembly. */
 export function systemSectionsDigest(sections) {

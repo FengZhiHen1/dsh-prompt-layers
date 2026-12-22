@@ -64,15 +64,20 @@ export class PromptLayersRuntime {
     return this.status
   }
 
-  /** Apply only the current complete snapshot to an observed host assembly. */
-  assemble(assembly, facts) {
+  /**
+   * Apply only the current complete snapshot to an observed host assembly.
+   * @param {object} assembly - Host assembly being rendered.
+   * @param {object} facts - observed scope facts for this assembly.
+   * @param {Array<{name: string, order: number}>} [admitted] - custom sections committed by a previous assembly (name/order only).
+   */
+  assemble(assembly, facts, admitted) {
     const key = fingerprint(facts)
     // The last 64 observed scope/route combinations bound diagnostic memory.
     if (!this.catalogs.has(key) && this.catalogs.size >= 64) this.catalogs.delete(this.catalogs.keys().next().value)
     this.catalogs.set(key, { sections: assembly.sections.map(section => ({ ...section, managed: true })), facts })
     if (!this.snapshot || this.disposed) return assembly
     try {
-      const result = composeLayers(this.snapshot.documents, this.catalogs.get(key).sections, facts)
+      const result = composeLayers(this.snapshot.documents, this.catalogs.get(key).sections, facts, { admitted })
       this.record({ phase: 'assembled-preview', revision: this.snapshot.revision, sectionIds: result.sections.map(section => section.name), facts, index: result.index })
       return { ...assembly, sections: result.sections }
     } catch (error) {
@@ -89,7 +94,19 @@ export class PromptLayersRuntime {
 
   /** Publish derived files without making them configuration inputs. */
   async publish() {
-    if (!this.disposed) await this.files.generated(this.status, { observations: this.observations.map(({ index, sectionIds, phase, at }) => ({ index, sectionIds, phase, at })) })
+    if (!this.disposed) {
+      await this.files.generated(this.status, {
+        observations: this.observations.map(({ index, sectionIds, phase, at, revision, route, reason, expectedHash, actualHash, complete }) => ({
+          index, sectionIds, phase, at,
+          ...(revision === undefined ? {} : { revision }),
+          ...(route === undefined ? {} : { route }),
+          ...(reason === undefined ? {} : { reason }),
+          ...(expectedHash === undefined ? {} : { expectedHash }),
+          ...(actualHash === undefined ? {} : { actualHash }),
+          ...(complete === undefined ? {} : { complete }),
+        })),
+      })
+    }
   }
 
   /** Release memory and expose explicit plugin shutdown. */

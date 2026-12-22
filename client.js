@@ -267,7 +267,7 @@ window.__ModuleLoader__.load({
         history: "各层定义与差异",
         diagnostics: "诊断详情",
         blocked:
-          "模型层按该次装配实际渲染的路由生效（会话模型选择优先，装配未声明时回退 Agent 创建选项）；请求级路由覆盖不会重建已渲染提示词。",
+          "模型层按该次装配实际渲染的 provider/model 生效（会话模型选择优先，装配未声明时回退 Agent 创建选项）。DSH 0.3.0-rc.2 的 agent/request 不能修改 provider/model；公开的换路由方式是 agent.model.select()（下一步生效），可用 request/header 核对实际请求路由。诊断与预览不等于真实请求。",
         emptyStatus: "未添加提示词",
         active: "配置已激活",
         lastValid: "候选无效，使用上次有效配置",
@@ -409,7 +409,7 @@ window.__ModuleLoader__.load({
         history: "Layer definitions and differences",
         diagnostics: "Diagnostics",
         blocked:
-          "Model layers follow the route this assembly is rendered for (the Session selection wins, falling back to the Agent creation options); a request-level route override never rebuilds a rendered prompt.",
+          "Model layers follow the provider/model this assembly is rendered for (the Session selection wins, falling back to the Agent creation options). In DSH 0.3.0-rc.2 agent/request cannot change provider/model; the public route change is agent.model.select() (effective on the next step), and request/header verifies the actual request route. Diagnostics and preview are not a real request.",
         emptyStatus: "No prompt layers",
         active: "Configuration active",
         lastValid: "Invalid candidate; using last valid configuration",

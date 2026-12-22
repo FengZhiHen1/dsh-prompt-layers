@@ -213,15 +213,18 @@ export class PromptLayersApplication {
       .filter((document) => document.path !== path)
       .concat({ path, data: parsed });
     validateDocuments(candidate);
-    const native = [...this.runtime.catalogs.values()].at(-1)?.sections ?? [];
+    const observed = [...this.runtime.catalogs.values()].at(-1);
+    const native = observed?.sections ?? [];
     if (native.length)
-      for (const role of ["main", "delegated"]) {
-        composeLayers(documentsForTarget(candidate, target), native, {
-          ...target,
-          role,
-          powershell: false,
-        });
-      }
+      for (const role of ["main", "delegated"])
+        for (const delegation of [false, true]) {
+          composeLayers(documentsForTarget(candidate, target), native, {
+            ...target,
+            role,
+            powershell: observed?.facts?.powershell === true,
+            delegation,
+          });
+        }
     await this.files.save(path, text, file?.revision ?? null);
   }
 
@@ -374,12 +377,12 @@ export class PromptLayersApplication {
     if (
       !Array.isArray(request.templateIds) ||
       request.templateIds.length < 1 ||
-      request.templateIds.length > 7 ||
+      request.templateIds.length > 12 ||
       !Array.isArray(request.targets) ||
       request.targets.length < 1 ||
       request.targets.length > 32
     ) {
-      throw new Error("Select 1–7 templates and 1–32 explicit targets");
+      throw new Error("Select 1–12 templates and 1–32 explicit targets");
     }
     const chosen = request.templateIds.map((id) => {
       const found = this.templates.find((item) => item.id === id);

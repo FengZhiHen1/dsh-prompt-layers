@@ -153,6 +153,7 @@ async function hostHarness(name, files, options = {}) {
       get: (toolName) => state.tools[toolName],
       getAll: () => Object.values(state.tools),
     }))
+    if (options.beforeHost) await options.beforeHost(ctx)
     await ctx.plugin(hostPlugin, { directory, pollIntervalMs: 30000 })
     const view = async () => {
       const route = routes.find(candidate => candidate.path === '/api/prompt-layers')
@@ -160,8 +161,18 @@ async function hostHarness(name, files, options = {}) {
       const response = await route.fetch(new Request('http://localhost/api/prompt-layers'))
       return response.json()
     }
+    const post = async (body) => {
+      const route = routes.find(candidate => candidate.path === '/api/prompt-layers')
+      assert.ok(route, 'the Host registered its configuration route')
+      const response = await route.fetch(new Request('http://localhost/api/prompt-layers', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      }))
+      return response.json()
+    }
     const sessionFor = async (id) => runtime.sessionStore.Session.fromData(await ctx.sessionData.create(id), { mode: 'create' })
-    return { ctx, directory, view, state, sessionFor }
+    return { ctx, directory, view, post, state, sessionFor }
   } catch (error) {
     await ctx.fiber.dispose()
     throw error
@@ -199,6 +210,17 @@ const PROVIDER_LAYER = [
 function appendSystemMessage(harness, session, assembly) {
   const appended = session.append('system/message', { turn: 1, step: 1, message: systemMessageFor(assembly).data.message }, { surfaceOp: 'append' })
   harness.ctx.emit('session/event', session, appended)
+}
+
+/** Append the exact section updates the Host would commit for this assembly. */
+function commitAssembly(harness, session, assembly, turn = 1, step = 1) {
+  const events = []
+  for (const { message, intent } of assembly.systemUpdates(false)) {
+    const event = session.append('system/message', { turn, step, message }, intent)
+    harness.ctx.emit('session/event', session, event)
+    events.push(event)
+  }
+  return events
 }
 
 const sectionNames = (assembly) => assembly.sections.map((section) => section.name)
@@ -240,7 +262,7 @@ test('runtime applies declared-route providers and models, retaining the last va
   }
   const files = { load: async () => candidate, generated: async () => {} }
   const owner = new PromptLayersRuntime(files, { now: () => '2026-10-17T00:00:00.000Z' })
-  const native = { sections: [{ name: 'harness:identity', text: 'IDENTITY' }], contexts: [], tools: [], variables: {} }
+  const native = { sections: [{ name: 'harness:identity', text: 'IDENTITY', order: -1000 }], contexts: [], tools: [], variables: {} }
 
   await owner.reload()
   assert.equal(owner.status.phase, 'active')
@@ -285,7 +307,7 @@ test('core rejects a managed native override unless allowManagedOverride is decl
     path: 'global.yaml',
     data: { apiVersion: 'prompt-layers/v1', scope: 'global', existing: { 'deployment:persona-prefix': { content: 'OVERRIDDEN' } } },
   }]
-  const native = [{ name: 'deployment:persona-prefix', text: 'NATIVE', managed: true }]
+  const native = [{ name: 'deployment:persona-prefix', text: 'NATIVE', managed: true, order: 0 }]
   assert.throws(() => composeLayers(documents, native, {}), /managed/)
   const allowed = [{
     path: 'global.yaml',
@@ -604,7 +626,7 @@ test('the PowerShell condition follows the Agent-visible pwsh tool', { skip }, a
   }
 })
 
-test('a PowerShell template anchored after tool:pwsh validates presets without the tool', { skip }, async () => {
+test('a PowerShell template with an optional anchor after tool:pwsh validates presets without the tool', { skip }, async () => {
   const layer = [
     'apiVersion: prompt-layers/v1',
     'scope: global',
@@ -613,6 +635,7 @@ test('a PowerShell template anchored after tool:pwsh validates presets without t
     '    content: PWSH ONLY',
     '    position:',
     '      after: tool:pwsh',
+    '      optional: true',
     '    when:',
     '      tools:',
     '        powershell: true',
@@ -625,8 +648,8 @@ test('a PowerShell template anchored after tool:pwsh validates presets without t
   const withTool = await hostHarness('pwsh-anchor-with-tool', { 'global.yaml': layer }, {
     roster,
     tools: { pwsh: { name: 'pwsh', description: 'Persistent command session.', parameters: {} } },
+    beforeHost: (ctx) => { ctx.systemPrompt.section({ name: 'tool:pwsh', text: 'PWSH TOOL', order: 4 }) },
   })
-  withTool.ctx.systemPrompt.section({ name: 'tool:pwsh', text: 'PWSH TOOL', order: 4 })
   try {
     assert.equal((await withTool.view()).status.phase, 'active')
     const agent = fakeAgent('agent-pwsh-anchor-present')
@@ -685,4 +708,197 @@ test('the installed agent loop captures toolStep before assembly and applies sys
   assert.ok(build > updates, 'the request is built after the section updates are appended')
   assert.equal(source.split('systemPrompt.assemble(').length - 1, 1, 'exactly one assembly point per loop')
   assert.equal(source.split('assembly.systemUpdates(').length - 1, 1, 'exactly one section-update point per step attempt')
+})
+
+// -------------------------------------------------- #15 capability conditions
+
+test('#15: when.capabilities.delegation selects only a main Agent with actual delegation capability', { skip }, async () => {
+  const subagent = {
+    name: 'delegate_anything',
+    description: 'Delegate work to a subagent.',
+    parameters: {},
+    guidance: { section: 'tool:subagent', order: 'TOOL_SUBAGENT', text: 'guidance' },
+  }
+  const layer = [
+    'apiVersion: prompt-layers/v1',
+    'scope: global',
+    'sections:',
+    '  - id: custom:collab',
+    '    content: COLLAB',
+    '    when:',
+    '      agent:',
+    '        role: main',
+    '      capabilities:',
+    '        delegation: true',
+    '',
+  ].join('\n')
+  const withDelegation = await hostHarness('delegation-capable', { 'global.yaml': layer }, { tools: { delegate_anything: subagent } })
+  try {
+    const main = fakeAgent('agent-main-delegable')
+    assert.ok(sectionNames(await withDelegation.ctx.systemPrompt.assemble({ agent: main, scope: main })).includes('custom:collab'))
+    const stepped = fakeAgent('agent-main-step')
+    const stepAssembly = await withDelegation.ctx.systemPrompt.assemble({
+      agent: stepped, scope: stepped, toolStep: { agent: stepped, declarations: [subagent] },
+    })
+    assert.ok(sectionNames(stepAssembly).includes('custom:collab'))
+    const delegated = fakeAgent('agent-delegated-capable', { header: { origin: 'subagent', delegationDepth: 1 } })
+    assert.ok(!sectionNames(await withDelegation.ctx.systemPrompt.assemble({ agent: delegated, scope: delegated })).includes('custom:collab'))
+  } finally {
+    await withDelegation.ctx.fiber.dispose()
+  }
+
+  const without = await hostHarness('delegation-incapable', { 'global.yaml': layer })
+  try {
+    const main = fakeAgent('agent-main-incapable')
+    assert.ok(!sectionNames(await without.ctx.systemPrompt.assemble({ agent: main, scope: main })).includes('custom:collab'))
+  } finally {
+    await without.ctx.fiber.dispose()
+  }
+})
+
+test('#15: an optional tool:pwsh anchor falls back to the default slot when powershell is available but the native section is absent', { skip }, async () => {
+  const layer = [
+    'apiVersion: prompt-layers/v1',
+    'scope: global',
+    'sections:',
+    '  - id: custom:pwsh',
+    '    content: PWSH ONLY',
+    '    position:',
+    '      after: tool:pwsh',
+    '      optional: true',
+    '    when:',
+    '      tools:',
+    '        powershell: true',
+    '',
+  ].join('\n')
+  const harness = await hostHarness('optional-anchor-fallback', { 'global.yaml': layer }, {
+    tools: { pwsh: { name: 'pwsh', description: 'Persistent command session.', parameters: {} } },
+  })
+  try {
+    assert.equal((await harness.view()).status.phase, 'active')
+    const agent = fakeAgent('agent-optional-anchor')
+    const names = sectionNames(await harness.ctx.systemPrompt.assemble({ agent, scope: agent }))
+    assert.ok(names.includes('custom:pwsh'))
+    assert.ok(!names.includes('tool:pwsh'))
+    assert.ok(names.indexOf('custom:pwsh') > names.indexOf('deployment:persona-prefix'))
+    assert.ok(names.indexOf('custom:pwsh') < names.indexOf('deployment:persona-suffix'))
+  } finally {
+    await harness.ctx.fiber.dispose()
+  }
+})
+
+// ------------------------------------------------ #14 admitted withdrawal
+
+test('#14: a committed custom section is retired when its config stops matching and re-admitted when restored', { skip }, async () => {
+  const initial = [
+    'apiVersion: prompt-layers/v1',
+    'scope: global',
+    'sections:',
+    '  - id: custom:admitted',
+    '    content: ADMITTED',
+    '',
+  ].join('\n')
+  const harness = await hostHarness('withdraw', { 'global.yaml': initial })
+  try {
+    const agent = fakeAgent('agent-withdraw')
+    const session = await harness.sessionFor(agent.id)
+    const first = await harness.ctx.systemPrompt.assemble({ agent, scope: agent, session })
+    assert.ok(sectionNames(first).includes('custom:admitted'))
+    commitAssembly(harness, session, first)
+    assert.ok(session.readonlyView().getState('systemSections').value.sections.some(section => section.name === 'custom:admitted'))
+    assert.ok((await harness.view()).observations.some(entry => entry.phase === 'committed'))
+
+    writeFileSync(join(harness.directory, 'global.yaml'), 'apiVersion: prompt-layers/v1\nscope: global\n')
+    await harness.post({ action: 'reload' })
+    const second = await harness.ctx.systemPrompt.assemble({ agent, scope: agent, session })
+    const retired = second.sections.find(section => section.name === 'custom:admitted')
+    assert.ok(retired, 'the admitted custom section is explicitly withdrawn')
+    assert.equal(retired.retire, true)
+    assert.equal(retired.interpolate, false)
+    assert.equal(retired.text, 'The earlier instructions from custom:admitted no longer apply.')
+    commitAssembly(harness, session, second)
+    assert.equal(session.readonlyView().getState('systemSections').value.sections.some(section => section.name === 'custom:admitted'), false)
+
+    writeFileSync(join(harness.directory, 'global.yaml'), initial)
+    await harness.post({ action: 'reload' })
+    const third = await harness.ctx.systemPrompt.assemble({ agent, scope: agent, session })
+    assert.ok(sectionNames(third).includes('custom:admitted'))
+    commitAssembly(harness, session, third)
+    assert.ok(session.readonlyView().getState('systemSections').value.sections.some(section => section.name === 'custom:admitted'))
+  } finally {
+    await harness.ctx.fiber.dispose()
+  }
+})
+
+// ------------------------------------------------ #16/#17 observations
+
+test('#16/#17: observations follow the Host systemSections state and record request/header route evidence', { skip }, async () => {
+  const initial = [
+    'apiVersion: prompt-layers/v1',
+    'scope: global',
+    'sections:',
+    '  - id: custom:one',
+    '    content: ONE',
+    '  - id: custom:two',
+    '    content: TWO',
+    '',
+  ].join('\n')
+  const reordered = [
+    'apiVersion: prompt-layers/v1',
+    'scope: global',
+    'sections:',
+    '  - id: custom:two',
+    '    content: TWO',
+    '  - id: custom:one',
+    '    content: ONE',
+    '',
+  ].join('\n')
+  const harness = await hostHarness('observations-route', { 'global.yaml': initial })
+  try {
+    const agent = fakeAgent('agent-observations', { options: { provider: 'proxy-a', model: 'model-x' } })
+    const session = await harness.sessionFor(agent.id)
+    const first = await harness.ctx.systemPrompt.assemble({ agent, scope: agent, session })
+    commitAssembly(harness, session, first)
+    let view = await harness.view()
+    const committed = view.observations.filter(entry => entry.phase === 'committed')
+    assert.ok(committed.length >= 1)
+    assert.ok(committed.at(-1).sectionIds.includes('custom:one'))
+    assert.equal(committed.at(-1).expectedHash, committed.at(-1).actualHash)
+    assert.ok(view.observations.some(entry => entry.phase === 'assembled-preview' && entry.revision))
+
+    const headerEvent = session.append('request/header', {
+      header: { config: { provider: 'proxy-a', model: 'model-x' } }, reason: 'initial',
+    })
+    harness.ctx.emit('session/event', session, headerEvent)
+    view = await harness.view()
+    assert.ok(view.observations.some(entry => entry.phase === 'request-route-match'))
+    const mismatchEvent = session.append('request/header', {
+      header: { config: { provider: 'proxy-b', model: 'model-x' } }, reason: 'change',
+    })
+    harness.ctx.emit('session/event', session, mismatchEvent)
+    view = await harness.view()
+    assert.ok(view.observations.some(entry => entry.phase === 'request-route-mismatch'))
+
+    // An order-only change is compared against the Host state, not the single delta text.
+    writeFileSync(join(harness.directory, 'global.yaml'), reordered)
+    await harness.post({ action: 'reload' })
+    const before = (await harness.view()).observations.length
+    const second = await harness.ctx.systemPrompt.assemble({ agent, scope: agent, session })
+    commitAssembly(harness, session, second)
+    view = await harness.view()
+    assert.ok(view.observations.slice(before).some(entry => entry.phase === 'committed'))
+    const state = session.readonlyView().getState('systemSections').value
+    assert.ok(state.sections.find(section => section.name === 'custom:two').order < state.sections.find(section => section.name === 'custom:one').order)
+
+    // needsRebuild is distinguishable from an ordinary committed state.
+    const summary = session.append('compaction/summary', {
+      compactionId: 'c1', summary: [], shadowedRange: { start: 0, end: 0 }, shadowedSeqs: [],
+      shadowedTokenCount: 0, provider: 'proxy-a', model: 'model-x',
+    })
+    harness.ctx.emit('session/event', session, summary)
+    view = await harness.view()
+    assert.ok(view.observations.some(entry => entry.phase === 'suppressed-or-changed' && entry.reason === 'needs-rebuild'))
+  } finally {
+    await harness.ctx.fiber.dispose()
+  }
 })

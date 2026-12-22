@@ -98,23 +98,38 @@ export function validateDocuments(documents) {
 
 /**
  * Compose native sections and matching global/provider/model layers into an ordered result.
+ *
+ * Native sections keep their original numeric `order` and metadata untouched
+ * (an assembly sorts by `order`, then code-unit name). Custom nodes are placed
+ * in the anchor tree's logical sequence and receive numbers in that sequence:
+ * values between neighbouring native orders are spread inside the gap; a run
+ * before the first or after the last native uses adjacent integers; with no
+ * native section the run is 0..N-1. A default-position custom node (no
+ * `position`) enters the band after the last native with `order <= 0` — for a
+ * standard preset that is after the persona prefix and before the first
+ * runtime mechanism; when there is no such native it falls back to after all
+ * natives, and with no native at all it is first.
+ *
  * @param {Array<{path: string, data: object}>} documents - validated parsed layer documents.
- * @param {Array<{name: string, text: string, interpolate?: boolean, order?: number, complete?: boolean, replacement?: string, retire?: boolean}>} nativeSections - native section sequence.
- * @param {{provider?: string, model?: string, preset?: string, role?: 'main'|'delegated', powershell?: boolean}} facts - observed request facts.
+ * @param {Array<{name: string, text: string, interpolate?: boolean, order: number, complete?: boolean, replacement?: string, retire?: boolean}>} nativeSections - native section sequence.
+ * @param {{provider?: string, model?: string, preset?: string, role?: 'main'|'delegated', powershell?: boolean, delegation?: boolean}} facts - observed request facts.
+ * @param {{admitted?: Array<{name: string, order: number}>}} [options] - committed custom sections that must be explicitly withdrawn when absent from this assembly.
  * @returns {{sections: Array<{name: string, text: string, interpolate: boolean, order: number, complete?: boolean, replacement?: string, retire?: boolean}>, index: Array<object>}} composed sections and structural index.
  * @throws {Error} when inputs, managed overrides, or strict anchor constraints are invalid.
  */
-export function composeLayers(documents, nativeSections, facts) {
+export function composeLayers(documents, nativeSections, facts, options = {}) {
   const index = validateDocuments(documents)
   if (!Array.isArray(nativeSections)) throw new Error('nativeSections: expected an array')
   if (!facts || typeof facts !== 'object' || Array.isArray(facts)) throw new Error('facts: expected an object')
   validateFacts(facts)
+  if (!options || typeof options !== 'object' || Array.isArray(options)) throw new Error('options: expected an object')
 
   const nativeByName = new Map()
   for (const [nativeIndex, section] of nativeSections.entries()) {
     if (!section || typeof section !== 'object' || Array.isArray(section)) throw new Error(`nativeSections[${nativeIndex}]: expected an object`)
     requireNonEmptyString(section.name, `nativeSections[${nativeIndex}]`, 'name')
     if (typeof section.text !== 'string') throw new Error(`native section ${section.name}: text must be a string`)
+    if (typeof section.order !== 'number' || !Number.isFinite(section.order)) throw new Error(`native section ${section.name}: order must be a finite number`)
     if (nativeByName.has(section.name)) throw new Error(`native section ${section.name}: duplicate native name`)
     nativeByName.set(section.name, { ...section, baseIndex: nativeIndex })
   }
@@ -160,28 +175,63 @@ export function composeLayers(documents, nativeSections, facts) {
   for (const node of nodes) {
     if (!node.enabled || !nodeMatches(node, facts)) continue
     if (!node.position || node.position === 'default') continue
-    const [direction, anchor] = Object.entries(node.position)[0]
+    const direction = POSITION_KEYS.find(key => hasOwn(node.position, key))
+    const anchor = node.position[direction]
+    const optional = node.position.optional === true
     if (anchor === node.name) throw nodeError(node, `cannot anchor to itself (${anchor})`)
     const anchorNode = allByName.get(anchor)
-    if (!anchorNode) throw nodeError(node, `anchor ${anchor} is missing or not valid for this request scope`)
-    if (!anchorNode.enabled) throw nodeError(node, `anchor ${anchor} is disabled for this request scope`)
-    if (anchorNode.when !== undefined) throw nodeError(node, `anchor ${anchor} is conditional and cannot be proven present for this request`)
+    if (!anchorNode) {
+      if (optional) continue
+      throw nodeError(node, `anchor ${anchor} is missing or not valid for this request scope`)
+    }
+    if (!anchorNode.enabled) {
+      if (optional) continue
+      throw nodeError(node, `anchor ${anchor} is disabled for this request scope`)
+    }
+    if (anchorNode.when !== undefined && (!optional || !nodeMatches(anchorNode, facts))) {
+      if (optional) continue
+      throw nodeError(node, `anchor ${anchor} is conditional and cannot be proven present for this request`)
+    }
     node.anchor = anchor
     node.direction = direction
   }
 
   const activeNodes = nodes.filter(node => node.enabled && nodeMatches(node, facts))
-  const ordered = expandAnchorTree(activeNodes)
-  const sections = ordered.map((node, position) => ({
+  const ordered = orderActiveNodes(activeNodes)
+  const assignedOrders = assignSectionOrders(ordered)
+  const sections = ordered.map(node => ({
     name: node.name,
     text: node.text,
-    interpolate: node.interpolate,
-    // 0.3.0 AssembledSection.order is required: this sequence is the canonical prompt order.
-    order: position,
-    ...(node.complete === true ? { complete: true } : {}),
+    ...(node.interpolate !== undefined ? { interpolate: node.interpolate } : {}),
+    // 0.3.0 AssembledSection.order is required. Native orders are preserved
+    // verbatim; custom nodes get numbers in the anchor tree's logical sequence.
+    order: assignedOrders.get(node.name),
+    ...(node.complete !== undefined ? { complete: node.complete } : {}),
     ...(node.replacement !== undefined ? { replacement: node.replacement } : {}),
-    ...(node.retire === true ? { retire: true } : {}),
+    ...(node.retire !== undefined ? { retire: node.retire } : {}),
   }))
+  // A custom section accepted by an earlier assembly that is no longer active
+  // must be withdrawn explicitly: omitting a name from the next assembly does
+  // not retire it in the Host's section admission. Only custom: names belong
+  // to this plugin's namespace, and only admitted names are worth a notice.
+  const activeNames = new Set(ordered.map(node => node.name))
+  const withdrawn = new Set()
+  for (const entry of options.admitted ?? []) {
+    if (!entry || typeof entry.name !== 'string' || !entry.name.startsWith('custom:')) continue
+    if (activeNames.has(entry.name) || withdrawn.has(entry.name)) continue
+    if (typeof entry.order !== 'number' || !Number.isFinite(entry.order)) continue
+    withdrawn.add(entry.name)
+    sections.push({
+      name: entry.name,
+      order: entry.order,
+      text: `The earlier instructions from ${entry.name} no longer apply.`,
+      interpolate: false,
+      retire: true,
+    })
+  }
+  // Mirror the Host's post-waterfall ordering: order, then code-unit name.
+  sections.sort(comparePromptSections)
+  const finalIndex = new Map(sections.map((section, position) => [section.name, position]))
   const resultIndex = ordered.map((node, position) => ({
     name: node.name,
     kind: node.kind,
@@ -190,7 +240,8 @@ export function composeLayers(documents, nativeSections, facts) {
     source: node.sources.at(-1) ?? { scope: 'native' },
     firstDefinition: node.kind === 'custom' ? { scope: node.firstScope, listIndex: node.listIndex } : { scope: 'native', listIndex: node.baseIndex },
     matched: nodeMatches(node, facts),
-    finalIndex: position,
+    order: assignedOrders.get(node.name),
+    finalIndex: finalIndex.get(node.name) ?? position,
   }))
   return { sections, index: resultIndex }
 }
@@ -256,6 +307,7 @@ function createNativeNode(section) {
     kind: 'native',
     text: section.text,
     interpolate: section.interpolate,
+    order: section.order,
     enabled: true,
     position: 'default',
     when: undefined,
@@ -264,9 +316,9 @@ function createNativeNode(section) {
     sources: [],
     originPath: `native:${section.name}`,
     originId: section.name,
-    ...(section.complete === true ? { complete: true } : {}),
+    ...(section.complete !== undefined ? { complete: section.complete } : {}),
     ...(section.replacement !== undefined ? { replacement: section.replacement } : {}),
-    ...(section.retire === true ? { retire: true } : {}),
+    ...(section.retire !== undefined ? { retire: section.retire } : {}),
   }
 }
 
@@ -307,14 +359,18 @@ function validatePosition(position, path, id) {
   if (position === 'default') return
   if (!position || typeof position !== 'object' || Array.isArray(position)) throw new Error(`${path}: ${id} position must be default, before, or after`)
   const keys = Object.keys(position)
-  if (keys.length !== 1 || !POSITION_KEYS.includes(keys[0]) || typeof position[keys[0]] !== 'string' || position[keys[0]].length === 0) {
+  const anchors = keys.filter(key => POSITION_KEYS.includes(key))
+  const extra = keys.filter(key => !POSITION_KEYS.includes(key))
+  if (extra.some(key => key !== 'optional')) throw new Error(`${path}: ${id} position has unsupported field ${extra.find(key => key !== 'optional')}`)
+  if (position.optional !== undefined && typeof position.optional !== 'boolean') throw new Error(`${path}: ${id} position.optional must be boolean`)
+  if (anchors.length !== 1 || typeof position[anchors[0]] !== 'string' || position[anchors[0]].length === 0) {
     throw new Error(`${path}: ${id} position must contain exactly one non-empty before/after anchor`)
   }
 }
 
 function validateWhen(when, path, id) {
   if (!when || typeof when !== 'object' || Array.isArray(when)) throw new Error(`${path}: ${id} when must be an object`)
-  for (const key of Object.keys(when)) if (key !== 'agent' && key !== 'tools') throw new Error(`${path}: ${id} when has unsupported field ${key}`)
+  for (const key of Object.keys(when)) if (key !== 'agent' && key !== 'tools' && key !== 'capabilities') throw new Error(`${path}: ${id} when has unsupported field ${key}`)
   if (when.agent !== undefined) {
     const agent = when.agent
     if (!agent || typeof agent !== 'object' || Array.isArray(agent)) throw new Error(`${path}: ${id} when.agent must be an object`)
@@ -330,6 +386,12 @@ function validateWhen(when, path, id) {
     for (const key of Object.keys(tools)) if (key !== 'powershell') throw new Error(`${path}: ${id} when.tools has unsupported field ${key}`)
     if (tools.powershell !== undefined && typeof tools.powershell !== 'boolean') throw new Error(`${path}: ${id} when.tools.powershell must be boolean`)
   }
+  if (when.capabilities !== undefined) {
+    const capabilities = when.capabilities
+    if (!capabilities || typeof capabilities !== 'object' || Array.isArray(capabilities)) throw new Error(`${path}: ${id} when.capabilities must be an object`)
+    for (const key of Object.keys(capabilities)) if (key !== 'delegation') throw new Error(`${path}: ${id} when.capabilities has unsupported field ${key}`)
+    if (capabilities.delegation !== undefined && typeof capabilities.delegation !== 'boolean') throw new Error(`${path}: ${id} when.capabilities.delegation must be boolean`)
+  }
 }
 
 function validateFacts(facts) {
@@ -338,6 +400,7 @@ function validateFacts(facts) {
   }
   if (facts.role !== undefined && !['main', 'delegated'].includes(facts.role)) throw new Error('facts.role: expected main or delegated when known')
   if (facts.powershell !== undefined && typeof facts.powershell !== 'boolean') throw new Error('facts.powershell: expected a boolean when known')
+  if (facts.delegation !== undefined && typeof facts.delegation !== 'boolean') throw new Error('facts.delegation: expected a boolean when known')
 }
 
 function nodeMatches(node, facts) {
@@ -353,27 +416,40 @@ function whenMatches(when, facts) {
   }
   const tools = when.tools
   if (tools?.powershell !== undefined && (facts.powershell === undefined || tools.powershell !== facts.powershell)) return false
+  const capabilities = when.capabilities
+  if (capabilities?.delegation !== undefined && (facts.delegation === undefined || capabilities.delegation !== facts.delegation)) return false
   return true
 }
 
-function expandAnchorTree(nodes) {
+/**
+ * Walk the anchor tree into its logical sequence while keeping native sections
+ * in their numeric order. A native section placed with an `existing` override's
+ * `position` also joins the anchor tree: its numeric order can be recomputed
+ * for that placement, while every other native order is preserved verbatim.
+ * Default-position custom nodes are attached after the last unanchored native
+ * with order <= 0 (the persona boundary), or after the last such native when
+ * no boundary exists; with no unanchored native they come first.
+ */
+function orderActiveNodes(nodes) {
+  const natives = nodes.filter(node => node.kind === 'native' && node.anchor === undefined).sort(comparePromptSections)
+  const customs = nodes.filter(node => node.kind === 'custom' && node.anchor === undefined).sort(compareBase)
+  const anchored = nodes.filter(node => node.anchor !== undefined)
   const children = new Map(nodes.map(node => [node.name, { before: [], after: [] }]))
-  const roots = []
-  const byName = new Map(nodes.map(node => [node.name, node]))
-  for (const node of nodes) {
-    if (node.anchor === undefined) roots.push(node)
-    else {
-      const bucket = children.get(node.anchor)?.[node.direction]
-      if (!bucket) throw nodeError(node, `anchor ${node.anchor} is unavailable`)
-      bucket.push(node)
-    }
+  for (const node of anchored) {
+    const bucket = children.get(node.anchor)?.[node.direction]
+    if (!bucket) throw nodeError(node, `anchor ${node.anchor} is unavailable`)
+    bucket.push(node)
   }
-  const sort = (list) => list.sort(compareBase)
+  if (natives.length > 0) {
+    let boundary = -1
+    for (let index = 0; index < natives.length; index++) if (natives[index].order <= 0) boundary = index
+    const band = natives[boundary >= 0 ? boundary : natives.length - 1]
+    children.get(band.name).after.push(...customs)
+  }
   for (const value of children.values()) {
-    sort(value.before)
-    sort(value.after)
+    value.before.sort(compareBase)
+    value.after.sort(compareBase)
   }
-  sort(roots)
 
   const visiting = new Set()
   const visited = new Set()
@@ -388,7 +464,8 @@ function expandAnchorTree(nodes) {
     visiting.delete(node.name)
     visited.add(node.name)
   }
-  for (const root of roots) emit(root)
+  if (natives.length === 0) for (const root of customs) emit(root)
+  else for (const native of natives) emit(native)
   if (visited.size !== nodes.length) {
     const cycleNode = nodes.find(node => !visited.has(node.name))
     throw nodeError(cycleNode, 'position reference cycle detected')
@@ -396,12 +473,68 @@ function expandAnchorTree(nodes) {
   return ordered
 }
 
+/**
+ * Assign numeric orders to the logical sequence without touching unanchored
+ * native orders. A run between native orders lo < hi is spread evenly in
+ * (lo, hi); boundary runs use adjacent integers. An anchored native is movable
+ * like a custom node. Equal neighbouring native orders leave no numeric gap:
+ * anchoring before the first or after the last member of such a group works
+ * (boundary run), but anchoring inside the group is unrepresentable and fails
+ * with a readable error naming the shared order.
+ */
+function assignSectionOrders(ordered) {
+  const orders = new Map()
+  const assign = (run, low, high) => {
+    const count = run.length
+    if (count === 0) return
+    if (low === undefined && high === undefined) {
+      run.forEach((node, index) => orders.set(node.name, index))
+      return
+    }
+    if (low === undefined) {
+      run.forEach((node, index) => orders.set(node.name, high - count + index))
+      return
+    }
+    if (high === undefined) {
+      run.forEach((node, index) => orders.set(node.name, low + index + 1))
+      return
+    }
+    if (high > low) {
+      run.forEach((node, index) => orders.set(node.name, low + (high - low) * (index + 1) / (count + 1)))
+      return
+    }
+    throw nodeError(run[0], `cannot position inside an equal-order native group (shared order ${low}); anchor before the group first or after its last member`)
+  }
+  let previous
+  let run = []
+  for (const node of ordered) {
+    if (node.kind !== 'native' || node.anchor !== undefined) {
+      run.push(node)
+      continue
+    }
+    assign(run, previous, node.order)
+    run = []
+    previous = node.order
+    orders.set(node.name, node.order)
+  }
+  assign(run, previous, undefined)
+  return orders
+}
+
+function compareCodeUnit(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+function comparePromptSections(left, right) {
+  return left.order - right.order || compareCodeUnit(left.name, right.name)
+}
+
 function compareBase(left, right) {
   const leftRank = left.kind === 'native' ? -1 : SCOPE_RANK[left.firstScope]
   const rightRank = right.kind === 'native' ? -1 : SCOPE_RANK[right.firstScope]
   const leftIndex = left.kind === 'native' ? left.baseIndex : left.listIndex
   const rightIndex = right.kind === 'native' ? right.baseIndex : right.listIndex
-  return leftRank - rightRank || leftIndex - rightIndex || left.name.localeCompare(right.name)
+  return leftRank - rightRank || leftIndex - rightIndex || compareCodeUnit(left.name, right.name)
 }
 
 function nodeError(node, reason) {

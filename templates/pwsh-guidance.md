@@ -1,24 +1,8 @@
-# PowerShell execution guidance (conditional)
+# PowerShell execution
 
-Scope and version:
-- Apply only when invoking an available tool that actually executes PowerShell. If Bash or another shell is chosen, use that shell's syntax. Respect the tool's real parameters, permissions, and results; do not assume state persists across calls.
-- If the runtime version is unknown, use PowerShell 5.1-compatible syntax. `&&`, `||`, `??`, and ternary `? :` require PowerShell 7. `;` separates statements but does not check success.
-
-Quoting and paths:
-- Single-quoted strings preserve literal text; double-quoted strings interpolate variables and evaluate `$(...)`. Never accidentally execute a literal code example or untrusted text by enclosing it in expandable quotes. Backslash is not the PowerShell quote escape. For multiline literal text, use correctly delimited single-quoted here-strings, not Bash `<<EOF`.
-- Delimit ambiguous variables such as `${name}:` inside expandable strings. Use `Join-Path` for variable-based paths; quote path arguments and prefer `-LiteralPath` for exact names (especially names containing `[` or `]`), versus `-Path` for deliberate wildcards. Verify required paths and objects before indexing or modifying them.
-- Pass native executables their own supported arguments. `& $exe @args` is valid for a known executable and argument array; avoid opaque, dynamically assembled whole-command strings when a direct invocation suffices.
-
-Commands and failures:
-- Use PowerShell cmdlets such as `Select-Object -First 20` rather than assuming Bash utilities such as `head` exist. Do not paste Bash here-documents, quoting, or command flags into PowerShell.
-- Cmdlet non-terminating errors do not necessarily stop later statements. For critical cmdlet steps, use local `-ErrorAction Stop` and `try/catch` when warranted. After a native executable such as `git` or `node`, check `$LASTEXITCODE` before another native process overwrites it. An expected nonzero probe is not automatically a task failure.
-- Before a deletion, replacement, reset, or migration, verify its exact target and the observed success of prerequisite copy/move/build steps. Run high-impact steps separately; `;` is not a success gate. Respect actual tool or runtime denials without changing syntax to evade them. No optional security plugin is assumed.
-- Prefer available native file tools for semantic edits. For one-off file rewrites, use scripts only for specified, bounded, verifiable mechanical transformations; this does not restrict purpose-built tools or software the user requested. On failure, distinguish parser, binding, missing-command, native-exit, and tool-infrastructure errors; do not blindly retry.
-
-Output and encoding:
-- Neither stderr alone nor empty stdout proves success. Separate structured data from diagnostics. Diagnose garbling at the file, process, or transport boundary; Windows PowerShell 5.1 and PowerShell 7 have different encoding defaults. For non-ASCII `.ps1` targeting 5.1, check whether UTF-8 BOM is needed. Do not make global encoding or error-preference changes by default.
-
-Examples:
-- Literal: `'Example: $(Get-Date)'` preserves text; `"Example: $(Get-Date)"` evaluates the subexpression.
-- Path: `Join-Path $env:TEMP 'result.txt'`, not `$env:TEMP\result.txt`.
-- Native exit: `git status --short; if ($LASTEXITCODE -ne 0) { throw 'git failed' }`.
+- When using PowerShell, match syntax to its active version. Query `$PSVersionTable.PSVersion` when a required feature depends on an unknown version. Follow the tool's actual working-directory and session-persistence semantics; restore needed state after a reset.
+- Use cmdlets, object pipelines (e.g. `Get-ChildItem -Force`, `Select-Object -First 20`), or available native programs; aliases follow their target command's parameters. Pass PowerShell source directly to the tool. Invoke native programs directly or with an argument array (`& $exe @argv`). For embedded quotes, empty arguments, or cross-shell calls, account for the active native argument-passing mode and each parser; minimize nested command strings.
+- Use single quotes for literals (double embedded apostrophes) and double quotes for intended interpolation. In expandable strings, use backticks rather than backslashes for escapes, `${name}:` for a variable before a colon, and `$($obj.Property)` for a member expression. For literal multiline text, use `@'` followed by a newline and `'@` at the start of the closing line.
+- Quote path literals containing spaces; use `Join-Path` for path composition and `-LiteralPath` for exact paths where supported. Apply wildcards deliberately. Choose names distinct from automatic variables such as `$HOME`, `$Host`, and `$PID`; names are case-insensitive.
+- `;` sequences statements without checking success. Use explicit conditions or PowerShell 7's success/failure operators `&&` and `||` for dependent steps. Cmdlet errors can be non-terminating; use `-ErrorAction Stop` when failure must interrupt dependent work. Read `$LASTEXITCODE` immediately when native-command status matters, accounting for program-defined nonzero outcomes. A compound call's final status can miss failures, especially in mixed native/cmdlet sequences; separate calls when combining them would obscure consequential failures. Use `exit $LASTEXITCODE` directly after a native command in a one-shot call when its exact status is needed; reserve `exit` in persistent sessions for intentional shell termination.
+- Preserve required file encoding, including when appending. For PowerShell text cmdlets, `-Encoding UTF8` writes a BOM in 5.1 and no BOM in 7; include a BOM in non-ASCII UTF-8 scripts targeting 5.1. Distinguish file encoding from native-program I/O and tool output; preserve bytes when handling binary data.
