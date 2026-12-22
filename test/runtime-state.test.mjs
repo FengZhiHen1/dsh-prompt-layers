@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { PromptLayersRuntime } from '../src/adapter/runtime.js'
 
 const document = (content = 'old') => ({ path: 'global.yaml', data: { scope: 'global', sections: [{ id: 'custom:a', content }] } })
-const native = { sections: [{ name: 'native:a', text: 'native' }], contexts: [{ name: 'context', text: 'context' }], tools: [], variables: {} }
+const native = { sections: [{ name: 'native:a', text: 'native', order: 0 }], contexts: [{ name: 'context', text: 'context' }], tools: [], variables: {} }
 
 test('invalid candidates retain the complete last snapshot including resolved Markdown', async () => {
   let candidate = { documents: [document()], revision: 'one' }

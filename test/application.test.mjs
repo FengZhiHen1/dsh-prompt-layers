@@ -26,7 +26,7 @@ test('package templates remain inert until explicit import and import uses ordin
   const { files, application, runtime } = await fixture()
   const before = await application.view()
   assert.equal(before.files.length, 0)
-  assert.equal(templates.length, 7)
+  assert.equal(templates.length, 12)
   await application.execute({ action: 'import', templateIds: [templates[0].id], targets: [{ scope: 'global' }], expectedRevision: before.revision })
   const after = await files.load()
   assert.equal(after.documents[0].data.sections[0].content, templates[0].content)
@@ -38,7 +38,7 @@ test('package templates remain inert until explicit import and import uses ordin
 
 test('the package version line is the current release', async () => {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
-  assert.equal(manifest.version, '0.1.4')
+  assert.equal(manifest.version, '0.2.0')
 })
 
 test('the package-root icon is exported and valid', async () => {
@@ -66,24 +66,28 @@ test('shipped template display metadata is bilingual and complete', () => {
   }
 })
 
-test('the main coordination template is model-scoped and limited to the main Agent', () => {
-  const template = templates.find((item) => item.sectionId === 'custom:flash-main-coordination')
+test('the conditional collaboration template requires a main Agent with delegation capability', () => {
+  const template = templates.find((item) => item.sectionId === 'custom:agent-collaboration')
   assert.ok(template)
-  assert.equal(template.recommendedScope, 'model')
-  assert.deepEqual(template.when, { agent: { role: 'main' } })
+  assert.equal(template.recommendedScope, 'global')
+  assert.deepEqual(template.when, { agent: { role: 'main' }, capabilities: { delegation: true } })
+  const examples = templates.find((item) => item.sectionId === 'custom:technical-communication-examples')
+  assert.ok(examples)
+  assert.equal(examples.recommendedScope, 'model')
+  assert.deepEqual(examples.position, { after: 'custom:technical-communication' })
 })
 
-test('the PowerShell template defaults to the native tool anchor', async () => {
+test('the PowerShell template defaults to the optional native tool anchor', async () => {
   const template = templates.find((item) => item.sectionId === 'custom:pwsh-guidance')
   assert.ok(template)
-  assert.deepEqual(template.position, { after: 'tool:pwsh' })
+  assert.deepEqual(template.position, { after: 'tool:pwsh', optional: true })
   const { files, application, runtime } = await fixture()
   const before = await application.view()
   await application.execute({ action: 'import', templateIds: [template.id], targets: [{ scope: 'global' }], expectedRevision: before.revision })
   const after = await files.load()
   const section = after.documents[0].data.sections.find((item) => item.id === 'custom:pwsh-guidance')
   assert.ok(section)
-  assert.deepEqual(section.position, { after: 'tool:pwsh' })
+  assert.deepEqual(section.position, { after: 'tool:pwsh', optional: true })
   assert.deepEqual(section.when, { tools: { powershell: true } })
   assert.equal(section.contentFile, 'content/pwsh-guidance.md')
   assert.equal(runtime.status.phase, 'active')
@@ -123,7 +127,7 @@ test('scope override leaves global Markdown intact and removal restores inherita
 
 test('managed native edits and explicit condition reset use the same validated YAML authority', async () => {
   const { application, runtime } = await fixture()
-  runtime.assemble({ sections: [{ name: 'native:a', text: 'native' }], tools: [], contexts: [], variables: {} }, {})
+  runtime.assemble({ sections: [{ name: 'native:a', text: 'native', order: 0 }], tools: [], contexts: [], variables: {} }, {})
   const target = { scope: 'global' }
   const start = await application.workspace(target)
   const changed = await application.execute({ action: 'section-save', target, kind: 'native', id: 'native:a', expectedRevision: start.revision, clearWhen: true, fields: { content: 'changed', allowManagedOverride: true } })
@@ -131,6 +135,38 @@ test('managed native edits and explicit condition reset use the same validated Y
   assert.deepEqual(changed.sections[0].when, {})
   const restored = await application.execute({ action: 'section-remove', target, kind: 'native', id: 'native:a', expectedRevision: changed.revision })
   assert.equal(restored.sections[0].content, 'native')
+  runtime.dispose()
+})
+
+test('#15: section-save validation includes the delegation capability branch', async () => {
+  const { application, runtime } = await fixture()
+  runtime.assemble({ sections: [{ name: 'native:a', text: 'native', order: 100 }], tools: [], contexts: [], variables: {} }, {})
+  const target = { scope: 'global' }
+  const start = await application.workspace(target)
+  await assert.rejects(
+    () => application.execute({
+      action: 'section-save',
+      target,
+      kind: 'custom',
+      id: 'custom:delegated-bad-anchor',
+      fields: {
+        content: 'D',
+        when: { agent: { role: 'main' }, capabilities: { delegation: true } },
+        position: { after: 'absent-anchor' },
+      },
+      expectedRevision: start.revision,
+    }),
+    /anchor absent/,
+  )
+  const saved = await application.execute({
+    action: 'section-save',
+    target,
+    kind: 'custom',
+    id: 'custom:delegated-ok',
+    fields: { content: 'D', when: { agent: { role: 'main' }, capabilities: { delegation: true } } },
+    expectedRevision: start.revision,
+  })
+  assert.ok(saved.sections.some(section => section.id === 'custom:delegated-ok'))
   runtime.dispose()
 })
 

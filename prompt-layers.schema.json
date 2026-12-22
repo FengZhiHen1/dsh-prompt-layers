@@ -144,6 +144,9 @@
               "properties": {
                 "before": {
                   "$ref": "#/$defs/sectionId"
+                },
+                "optional": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -156,6 +159,9 @@
               "properties": {
                 "after": {
                   "$ref": "#/$defs/sectionId"
+                },
+                "optional": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -214,6 +220,9 @@
               "properties": {
                 "before": {
                   "$ref": "#/$defs/sectionId"
+                },
+                "optional": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -226,6 +235,9 @@
               "properties": {
                 "after": {
                   "$ref": "#/$defs/sectionId"
+                },
+                "optional": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -292,6 +304,16 @@
           "properties": {
             "powershell": {
               "const": true
+            }
+          }
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "delegation": {
+              "type": "boolean"
             }
           }
         }

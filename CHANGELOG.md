@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 — 2026-12-22
+
+- 提示词模板改为 9 个全局 Section + 3 个条件 Section（9+3）：新增 `task-control`、`state-protection`、`evidence-and-research`、`workload-discipline`、`engineering-quality`、`engineering-execution`、`agent-collaboration`、`technical-communication-examples` 八份正文；`anti-unwarranted-defense`、`credential-aware-automation`、`pwsh-guidance`、`technical-communication` 四份同名换版；退役 `evidence-discipline`、`flash-execution-core`、`flash-main-coordination` 三份旧模板。
+- `templates/catalog.json` 重写为 12 条元数据：`version` 取各 Section 锁定稿版本（0.17 / 0.3 / 0.2 / 0.4 / 0.4 / 0.3 / 0.4 / 0.4 / 0.5 / 0.2 / 0.3 / 0.5），`id` 用 `builtin:<slug>`、`sectionId` 用 `custom:<slug>`；`agent-collaboration` 用 `when.agent.role: main` 与 `when.capabilities.delegation: true` 合取，并加 `position: {after: custom:workload-discipline, optional: true}`；`pwsh-guidance` 的 `position` 加 `optional: true`；`technical-communication-examples` 为 model 作用域并 `position.after: custom:technical-communication`。
+- 装配契约（#13–#17）：保留原生 Section 的 `order` 与 `complete`/`replacement`/`retire` 元数据，默认全局自定义段位于身份/persona 之后、原生运行机制之前；新增 `when.capabilities.delegation` 条件匹配与 `position.optional` 可选锚点；已接纳而不再生效的 `custom:` 段按宿主 retire 语义显式撤销；观察改用宿主 `systemSections` 状态并新增 `request/header` 路由核对。
+- 文档：README、`docs/` 与 `docs/decisions/DSR-009-新版提示词体系与装配契约.md` 同步 9+3 新体系与装配契约；更新 `docs/TODO.md` 未完成项。
+
 ## 0.1.4 — 2026-12-15
 
 - 适配 DSH 0.3.0-rc.2：`engines.dsh` 改为 `>=0.3.0-rc.2 <0.4.0-0`（不再承诺 0.2.x），`engines.node` 对齐为 `^24.22.3 || >=26.13.1`，`@deepseek-ai/schemastery` 升至 `^3.20.0`。

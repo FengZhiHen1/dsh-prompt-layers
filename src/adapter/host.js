@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { createConfigurationParser } from '../core/configuration.js'
 import { composeLayers } from '../core/layers.js'
-import { applySystemMessage, emptySystemSections, renderedSystemSections, systemSectionsDigest } from '../core/system-sections.js'
+import { renderedSystemSections, systemSectionsDigest } from '../core/system-sections.js'
 import { ConfigurationFiles } from './files.js'
 import { PromptLayersRuntime } from './runtime.js'
 import { PromptLayersApplication, loadTemplates } from './application.js'
@@ -13,7 +13,7 @@ import { PromptLayersApplication, loadTemplates } from './application.js'
 /** Stable package/plugin identifier. */
 export const name = 'dsh-prompt-layers'
 /** Services needed for scoped matching and authenticated browser operations. */
-export const inject = ['systemPrompt', 'agentPresets', 'tools', 'connection']
+export const inject = ['systemPrompt', 'agentPresets', 'tools', 'connection', 'sessionProjections']
 /** Lightweight settings; prompt text remains in YAML and Markdown. */
 export const Config = z.object({
   directory: z.string().default(''),
@@ -21,24 +21,45 @@ export const Config = z.object({
 })
 
 /**
- * Whether this step declares a named tool. In 0.3.0 the step's captured
+ * The tool definitions that govern a step. In 0.3.0 the step's captured
  * declarations are the entries its model can call directly; the root registry
  * may be a PTC root, where ctx.tools only lists run_code. Without a captured
- * step (diagnostics), read the scope's root entries. An unavailable root reads
- * as no visible tool.
+ * step (diagnostics, validation), read the scope's root entries. Returns
+ * undefined when no registry is available (the capability is unknown).
  */
-export function toolVisible(ctx, context, agent, name) {
-  const declarations = context?.toolStep?.declarations
-  if (Array.isArray(declarations)) return declarations.some(definition => definition?.name === name)
-  return hasVisibleTool(ctx, name, agent)
+export function visibleToolDefinitions(ctx, context, agent) {
+  const step = context?.toolStep
+  const declarations = step?.declarations
+  const owner = context?.agent ?? context?.scope ?? agent
+  // dsh-tools trusts the captured list only when the step belongs to this Agent.
+  if (Array.isArray(declarations) && (step.agent === undefined || owner === undefined || step.agent === owner)) return declarations
+  try {
+    return ctx.tools.getAll(owner)
+  } catch (error) {
+    if (error?.code === 'TOOL_REGISTRY_UNAVAILABLE' || error?.name === 'ToolRegistryUnavailableError') return undefined
+    throw error
+  }
 }
 
-function hasVisibleTool(ctx, name, scope) {
-  try {
-    return ctx.tools.getAll(scope).some(definition => definition?.name === name)
-  } catch (error) {
-    if (error?.code === 'TOOL_REGISTRY_UNAVAILABLE' || error?.name === 'ToolRegistryUnavailableError') return false
-    throw error
+/** Whether this step declares a named tool (unknown availability never matches). */
+export function toolVisible(ctx, context, agent, name) {
+  const definitions = visibleToolDefinitions(ctx, context, agent)
+  return Array.isArray(definitions) && definitions.some(definition => definition?.name === name)
+}
+
+/**
+ * Capability facts shared by runtime assembly, validateHost, preview and status.
+ * PowerShell is declared by a `pwsh` tool definition; delegation capability is
+ * the dsh-tool-subagent guidance section (`guidance.section === 'tool:subagent'`,
+ * independent of the configurable tool name). Unknown tool availability leaves
+ * delegation undefined so a conditional section does not match.
+ */
+export function capabilityFacts(ctx, context, agent) {
+  const definitions = visibleToolDefinitions(ctx, context, agent)
+  if (definitions === undefined) return { powershell: false, delegation: undefined }
+  return {
+    powershell: definitions.some(definition => definition?.name === 'pwsh'),
+    delegation: definitions.some(definition => definition?.guidance?.section === 'tool:subagent'),
   }
 }
 
@@ -59,16 +80,16 @@ export function assemblyFacts(ctx, context, assembly) {
   const header = agent.session?.header
   const depths = [header?.delegationDepth, agent.options?.subagentDepth].filter(value => Number.isSafeInteger(value) && value >= 0)
   // The Host treats an omitted delegationDepth as 0 (subagent delegationDepthOf()).
-  // A live session header without delegation evidence is therefore the root/main Agent.
-  const role = header?.origin === 'subagent' || header?.parentSession || depths.some(value => value > 0)
+  // `parentSession` alone is not subagent evidence (side/rewind sessions have one).
+  const role = header?.origin === 'subagent' || depths.some(value => value > 0)
     ? 'delegated' : header === undefined ? undefined : 'main'
-  // The step's declared entries are direct evidence that this Agent can call PowerShell.
-  const powershell = toolVisible(ctx, context, agent, 'pwsh')
+  const capability = capabilityFacts(ctx, context, agent)
   const route = assemblyRoute(assembly, agent)
   return {
     preset: ctx.agentPresets.composedPreset(agent.ctx),
     role,
-    powershell,
+    powershell: capability.powershell,
+    delegation: capability.delegation,
     provider: route.provider,
     model: route.model,
   }
@@ -90,6 +111,39 @@ function assemblyRoute(assembly, agent) {
   return { provider: agent.options?.provider, model: agent.options?.model }
 }
 
+/**
+ * Read the Host-maintained systemSections projection state for one session.
+ * The Session data view is the authoritative committed state; the registry
+ * accessor is its deprecated fallback. Returns undefined when unknown.
+ * Known, unverified limitation: a batch session/event append can have folded
+ * the sessionData states to the end of the batch before ordinary listeners
+ * run (dsh-session-projection documents this), so a read in a single-event
+ * callback may see the batch tail. The normal single-event append path is exact.
+ */
+function systemSectionsState(ctx, session) {
+  try {
+    const view = typeof session?.readonlyView === 'function' ? session.readonlyView() : undefined
+    const entry = view?.getState?.('systemSections')
+    if (entry !== undefined) return entry?.meta?.error === true ? undefined : entry?.value
+    return ctx.sessionProjections?.stateOf?.(session, 'systemSections')
+  } catch {
+    return undefined
+  }
+}
+
+/** Names and orders only: prompt text never enters observation memory. */
+function admittedCustomSections(ctx, session) {
+  const state = systemSectionsState(ctx, session)
+  if (!state || !Array.isArray(state.sections)) return undefined
+  const admitted = []
+  for (const section of state.sections) {
+    if (typeof section?.name === 'string' && section.name.startsWith('custom:') && Number.isFinite(section.order)) {
+      admitted.push({ name: section.name, order: section.order })
+    }
+  }
+  return admitted
+}
+
 /** Mount one complete snapshot owner and release every observer on unload. */
 export async function apply(ctx, config = {}) {
   const configured = config.directory || (process.env.DSH_HOME ? resolve(process.env.DSH_HOME, 'prompt-layers') : undefined)
@@ -106,24 +160,22 @@ export async function apply(ctx, config = {}) {
       const targets = documents
         .filter(document => document.data.scope !== 'global')
         .map(document => ({ provider: document.data.provider, model: document.data.model }))
-      const check = (native, base) => {
+      const validationSelection = { provider: 'prompt-layers-validation', model: 'prompt-layers-validation' }
+      const check = (native, base, capability) => {
         const sections = native.sections.map(section => ({ ...section, managed: true }))
-        // The assembled tool section is the capability source. A preset without
-        // pwsh must not be checked with an impossible powershell:true fact, or a
-        // conditional PowerShell anchor would be rejected for a tool it cannot see.
-        const powershell = sections.some(section => section.name === 'tool:pwsh' && section.text.trim().length > 0)
         for (const target of [{}, ...targets]) for (const role of ['main', 'delegated']) {
-          composeLayers(documents, sections, { ...base, ...target, role, powershell })
+          composeLayers(documents, sections, { ...base, ...target, role, ...capability })
         }
       }
       if (roster.length === 0) {
-        check(await ctx.systemPrompt.assemble(), {})
+        check(await ctx.systemPrompt.assemble({ modelSelection: validationSelection }), {}, capabilityFacts(ctx, {}, undefined))
       }
       for (const preset of roster.slice(0, 64)) {
         if (preset.broken) continue
         const lease = await ctx.agentPresets.acquireScope(preset.id)
         try {
-          check(await ctx.systemPrompt.assemble({ scope: lease.key }), { preset: preset.id })
+          const context = { scope: lease.key }
+          check(await ctx.systemPrompt.assemble({ ...context, modelSelection: validationSelection }), { preset: preset.id }, capabilityFacts(ctx, context, undefined))
         } finally { await lease[Symbol.asyncDispose]() }
       }
     } finally { validating = false }
@@ -137,48 +189,82 @@ export async function apply(ctx, config = {}) {
       for (const model of models.slice(0, 256)) routes.push({ provider: provider.id, model: model.id })
     }
     return routes
-  }, () => ({
-    modelLayers: true,
-    powershell: hasVisibleTool(ctx, 'pwsh') ? 'available' : 'unavailable',
-    reason: 'Model layers follow the provider/model the assembly is rendered for; a later agent/request override is not observed',
-  }))
+  }, () => {
+    const capability = capabilityFacts(ctx, {}, undefined)
+    return {
+      modelLayers: true,
+      powershell: capability.powershell ? 'available' : 'unavailable',
+      delegation: capability.delegation === undefined ? 'unknown' : capability.delegation ? 'available' : 'unavailable',
+      reason: 'Model layers follow the provider/model this step is assembled for; 0.3.0-rc.2 agent/request cannot change provider/model (use agent.model.select() before step preparation)',
+    }
+  })
   const expected = new Map()
-  const systemStates = new Map()
   let polling = false
   const logFailure = error => ctx.logger.warn(`prompt-layers: ${error.message}`)
   ctx.effect(() => async () => {
     runtime.dispose()
     expected.clear()
-    systemStates.clear()
     await files.generated(runtime.status, { observations: [] })
   }, 'prompt-layers.runtime')
   ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
     const assembly = await next()
     if (validating && !context.agent) return assembly
-    const result = runtime.assemble(assembly, assemblyFacts(ctx, context, assembly))
-    if (context.agent && result !== assembly) {
+    const facts = assemblyFacts(ctx, context, assembly)
+    const admitted = context.session ? admittedCustomSections(ctx, context.session) : undefined
+    const result = runtime.assemble(assembly, facts, admitted)
+    // Host steps always pass context.session; the Agent's own Session id is the same identity.
+    const sessionId = context.session?.id ?? context.agent?.session?.id
+    if (sessionId && result !== assembly) {
       // Keep only a structural digest and IDs; no prompt bodies enter observation memory.
       const expectedSections = renderedSystemSections(result.sections, result.variables)
-      if (expected.size >= 64 && !expected.has(context.agent.id)) expected.delete(expected.keys().next().value)
-      expected.set(context.agent.id, {
+      if (expected.size >= 64 && !expected.has(sessionId)) expected.delete(expected.keys().next().value)
+      expected.set(sessionId, {
         hash: systemSectionsDigest(expectedSections),
         complete: result.sections.some(section => section.complete === true),
         revision: runtime.snapshot?.revision,
+        route: { provider: facts.provider ?? null, model: facts.model ?? null },
       })
     }
     return result
   }, { prepend: true })
   ctx.on('session/event', (session, event) => {
+    if (event.type === 'request/header') {
+      const expectation = expected.get(session.id)
+      if (!expectation) return
+      const config = event.data?.header?.config
+      const provider = typeof config?.provider === 'string' ? config.provider : null
+      const model = typeof config?.model === 'string' ? config.model : null
+      const matches = provider !== null && model !== null
+        && provider === expectation.route?.provider && model === expectation.route?.model
+      runtime.record({
+        phase: matches ? 'request-route-match' : 'request-route-mismatch',
+        revision: expectation.revision,
+        route: { provider, model },
+      })
+      runtime.publish().catch(logFailure)
+      return
+    }
     if (event.type !== 'system/message' && event.type !== 'compaction/summary') return
-    const state = applySystemMessage(systemStates.get(session.id) ?? emptySystemSections(), event)
-    if (systemStates.size >= 64 && !systemStates.has(session.id)) systemStates.delete(systemStates.keys().next().value)
-    systemStates.set(session.id, state)
-    if (event.type !== 'system/message') return
     const expectation = expected.get(session.id)
     if (!expectation) return
+    // Batch caveat: this projection read may already see the batch tail (see systemSectionsState).
+    const state = systemSectionsState(ctx, session)
+    if (!state || !Array.isArray(state.sections)) return
+    const digest = systemSectionsDigest(state.sections)
     const same = !state.needsRebuild && state.complete === expectation.complete
-      && systemSectionsDigest(state.sections.values()) === expectation.hash
-    runtime.record({ phase: same ? 'committed' : 'suppressed-or-changed', revision: expectation.revision })
+      && digest === expectation.hash
+    const reason = same ? undefined
+      : state.needsRebuild ? 'needs-rebuild'
+        : state.complete !== expectation.complete ? 'complete-mismatch' : 'digest-mismatch'
+    runtime.record({
+      phase: same ? 'committed' : 'suppressed-or-changed',
+      ...(reason === undefined ? {} : { reason }),
+      revision: expectation.revision,
+      expectedHash: expectation.hash,
+      actualHash: digest,
+      complete: state.complete === true,
+      sectionIds: state.sections.map(section => section.name),
+    })
     runtime.publish().catch(logFailure)
   })
   ctx.effect(() => ctx.connection.fetch.register({

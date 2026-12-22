@@ -1,92 +1,158 @@
 [
   {
-    "id": "builtin:evidence-discipline",
-    "version": "1.0.0",
-    "title": "Evidence discipline",
-    "titleZh": "证据纪律",
-    "description": "证据诚实底线：先说清可观察的成功标准，分开观察与推断，披露有实质影响的不确定性，且只在对因果结论下判断时要求保留条件的对照。适用于全部主/子 Agent。",
-    "descriptionEn": "Evidence honesty baseline: define observable success criteria before acting, separate observations from inferences, disclose uncertainty that materially affects the result, and compare against a baseline with relevant conditions held fixed before claiming a causal effect. Applies to all main and delegated Agents.",
-    "file": "evidence-discipline.md",
-    "sectionId": "custom:evidence-discipline",
+    "id": "builtin:task-control",
+    "version": "0.17",
+    "title": "Task control",
+    "titleZh": "任务控制",
+    "description": "任务控制：维持原始目标、有效约束与任务连续性，正确处理中途消息、纠正与取消；区分正式要求与可调整方法，依据证据独立评估既有方案；匹配真实工具与环境，按观察到的结果行事。适用于主 Agent 和受托 Agent。",
+    "descriptionEn": "Task control: maintain the original objective, active constraints, and task continuity; handle mid-task messages, corrections, and cancellations. Distinguish binding requirements from adaptable methods, evaluate existing work on evidence, and match real tool interfaces and the runtime. Applies to main and delegated Agents.",
+    "file": "task-control.md",
+    "sectionId": "custom:task-control",
+    "recommendedScope": "global"
+  },
+  {
+    "id": "builtin:state-protection",
+    "version": "0.3",
+    "title": "State protection",
+    "titleZh": "状态保护",
+    "description": "状态保护：保护用户数据、未提交工作与外部状态；在删除、覆盖、重置等操作前核对实际目标与范围，并先确认依赖的复制或迁移成功。适用于主 Agent 和受托 Agent。",
+    "descriptionEn": "State protection: preserve user data, uncommitted work, and external state; check actual targets and scope before delete, overwrite, or reset operations, and verify any copy or migration the removal depends on. Applies to main and delegated Agents.",
+    "file": "state-protection.md",
+    "sectionId": "custom:state-protection",
+    "recommendedScope": "global"
+  },
+  {
+    "id": "builtin:credential-aware-automation",
+    "version": "0.2",
+    "title": "Credential-aware automation",
+    "titleZh": "凭据感知自动化",
+    "description": "凭据感知自动化：使用既有认证工具、凭证链与秘密引用完成授权任务，避免原始凭据进入模型可见输出、日志、diff 或交接；仅在需要用户参与的认证步骤请用户介入。适用于主 Agent 和受托 Agent。",
+    "descriptionEn": "Credential-aware automation: use existing authenticated tools, credential chains, and secret references for authorized work; keep raw credentials out of model-visible output, logs, diffs, and handoffs; involve the user only for steps that require their participation. Applies to main and delegated Agents.",
+    "file": "credential-aware-automation.md",
+    "sectionId": "custom:credential-aware-automation",
+    "recommendedScope": "global"
+  },
+  {
+    "id": "builtin:evidence-and-research",
+    "version": "0.4",
+    "title": "Evidence and research",
+    "titleZh": "证据与研究",
+    "description": "证据与研究：根据证据质量选择来源与调查深度，区分观察、假设与推断，以适当证据支持因果判断并如实报告已验证范围。适用于主 Agent 和受托 Agent。",
+    "descriptionEn": "Evidence and research: choose sources and research depth by evidence quality, distinguish observations from assumptions and inferences, support causal claims with appropriate evidence, and report the scope actually verified. Applies to main and delegated Agents.",
+    "file": "evidence-and-research.md",
+    "sectionId": "custom:evidence-and-research",
     "recommendedScope": "global"
   },
   {
     "id": "builtin:anti-unwarranted-defense",
-    "version": "1.0.0",
-    "title": "Scope and warranted complexity",
-    "titleZh": "范围与必要的复杂度",
-    "description": "反无依据的预防性复杂化：不为假想的质疑者、风险或未来需求添加工作与说明，代码与文稿都取满足真实约束的最小方案，同时保留真实的安全检查与不确定性。适用于全部主/子 Agent。",
-    "descriptionEn": "Anti-unwarranted complexity: do not add work or explanation for hypothetical reviewers, risks, or future needs. Take the smallest solution that satisfies real constraints, while keeping real safety checks and uncertainty disclosure. Applies to all main and delegated Agents.",
+    "version": "0.4",
+    "title": "Avoid unwarranted defense",
+    "titleZh": "抑制无依据的防御倾向",
+    "description": "抑制无依据的防御倾向：让预防措施和方案复杂度与实际需求及可信风险相称，不凭空设限、不预设反驳或使用无必要的免责措辞，同时保留真实的安全、正确性与可靠性保障。适用于主 Agent 和受托 Agent。",
+    "descriptionEn": "Avoid unwarranted defense: keep precautions and complexity proportionate to actual requirements and credible risks; avoid invented restrictions, reflexive rebuttals, and unnecessary disclaimers while retaining real safety, correctness, and reliability safeguards. Applies to main and delegated Agents.",
     "file": "anti-unwarranted-defense.md",
     "sectionId": "custom:anti-unwarranted-defense",
     "recommendedScope": "global"
   },
   {
+    "id": "builtin:workload-discipline",
+    "version": "0.3",
+    "title": "Workload discipline",
+    "titleZh": "大工作量任务纪律",
+    "description": "大工作量任务纪律：任务规模增大时按各部分的复杂度、重要性与依赖分配投入，保持执行深度与整体覆盖，处理遗漏和跨部分不一致。适用于主 Agent 和受托 Agent。",
+    "descriptionEn": "Workload discipline: allocate effort by each part's complexity, importance, and dependencies as the workload grows; maintain depth and overall coverage and address omissions and cross-part inconsistencies. Applies to main and delegated Agents.",
+    "file": "workload-discipline.md",
+    "sectionId": "custom:workload-discipline",
+    "recommendedScope": "global"
+  },
+  {
+    "id": "builtin:engineering-quality",
+    "version": "0.4",
+    "title": "Engineering quality",
+    "titleZh": "工程质量",
+    "description": "工程质量：面向实际产品目标选择质量属性与权衡，从根因修复并保留有效契约与能力，维护清晰组件边界、可维护性与性能；测试应验证当前要求与不变量。适用于主 Agent 和受托 Agent。",
+    "descriptionEn": "Engineering quality: choose quality attributes and trade-offs for actual product goals, fix root causes, preserve valid contracts and capabilities, and maintain clear component boundaries, maintainability, and performance. Tests should verify current requirements and invariants. Applies to main and delegated Agents.",
+    "file": "engineering-quality.md",
+    "sectionId": "custom:engineering-quality",
+    "recommendedScope": "global"
+  },
+  {
+    "id": "builtin:engineering-execution",
+    "version": "0.4",
+    "title": "Engineering execution",
+    "titleZh": "工程执行",
+    "description": "工程执行：定位真实实现及受影响契约，按语义选择编辑方式，选择与变更影响相称的检查与验证，区分回归与陈旧预期，并管理临时产物。适用于工程及技术产物。",
+    "descriptionEn": "Engineering execution: inspect the real implementation and affected contracts, choose editing methods by semantics, select verification proportionate to impact, distinguish regressions from obsolete expectations, and manage disposable artifacts. Applies to engineering work and technical artifacts.",
+    "file": "engineering-execution.md",
+    "sectionId": "custom:engineering-execution",
+    "recommendedScope": "global"
+  },
+  {
     "id": "builtin:technical-communication",
-    "version": "1.0.0",
+    "version": "0.5",
     "title": "Technical communication",
-    "titleZh": "技术表达",
-    "description": "技术表达规范：术语一致、句子直陈、条件先于动作、精确给出量纲与边界并原样保留代码与引用。只约束技术答复与技术文档，不接管讲稿、答辩稿、创意或申报类文体。适用于全部主/子 Agent。",
-    "descriptionEn": "Technical communication: keep terminology consistent, write direct sentences, put conditions before actions, state dimensions and boundaries precisely, and preserve code and quotations verbatim. Applies only to technical replies and documents, not to speeches, defense decks, creative writing, or grant proposals. Applies to all main and delegated Agents.",
+    "titleZh": "技术沟通",
+    "description": "技术沟通：为读者组织清晰的阅读顺序、句法与信息层级，术语一致，保留技术细节并选择相称的呈现形式。适用于技术沟通。",
+    "descriptionEn": "Technical communication: organize a clear reading order, syntax, and information hierarchy for the reader; use consistent terminology, preserve technical detail, and choose proportionate presentation. Applies to technical communication.",
     "file": "technical-communication.md",
     "sectionId": "custom:technical-communication",
     "recommendedScope": "global"
   },
   {
-    "id": "builtin:flash-execution-core",
-    "version": "1.0.0",
-    "title": "Engineering execution discipline for resource-constrained coding agents",
-    "titleZh": "工程执行纪律（资源受限模型）",
-    "description": "面向资源受限模型的详细工程执行纪律：任务边界与阻塞上报、真实仓库事实、语义编辑优先原生文件工具、一次性脚本生命周期、按实际影响分级的风险防护、比例化验证与按证据报告。对命中该模型路由的主/子 Agent 同等适用，不要求子 Agent 承担全项目验收。",
-    "descriptionEn": "Detailed engineering execution discipline for resource-constrained models: task boundaries and blocking reports, real repository facts, semantic edits through native file tools, one-shot script lifecycle, risk controls proportional to actual impact, proportional verification, and evidence-based reporting. Applies equally to main and delegated Agents on the matching model route; it does not require a delegated Agent to accept whole-project acceptance.",
-    "file": "flash-execution-core.md",
-    "sectionId": "custom:flash-execution-core",
-    "recommendedScope": "model"
-  },
-  {
-    "id": "builtin:flash-main-coordination",
-    "version": "1.0.0",
-    "title": "Main-agent coordination and final integration (conditional extension)",
-    "titleZh": "主 Agent 统筹（条件扩展）",
-    "description": "主 Agent 统筹扩展：整体交付的验收边界、委派收益门槛、子任务目标与文件所有权、并行写入协调、子 Agent 证据复核与最终用户报告。只在主 Agent 生效，且不能替代共享执行核心。",
-    "descriptionEn": "Main-Agent coordination extension: acceptance boundaries for overall delivery, the threshold for delegating work, subtask objectives and file ownership, parallel-write coordination, review of delegated evidence, and the final user report. Applies only to the main Agent and does not replace the shared execution core.",
-    "file": "flash-main-coordination.md",
-    "sectionId": "custom:flash-main-coordination",
-    "recommendedScope": "model",
-    "when": {
-      "agent": {
-        "role": "main"
-      }
-    }
-  },
-  {
     "id": "builtin:pwsh-guidance",
-    "version": "1.0.0",
-    "title": "PowerShell execution guidance (conditional)",
-    "titleZh": "PowerShell 执行指引（条件）",
-    "description": "PowerShell 专有写法与失败语义：版本差异、单/双引号与子表达式求值、LiteralPath 与通配、cmdlet 非终止错误与 native 退出码、输出编码边界。仅在实际可执行 PowerShell 的 Agent 上生效，不强迫改用 PowerShell。",
-    "descriptionEn": "PowerShell-specific syntax and failure semantics: version differences, single vs. double quotes and subexpression evaluation, LiteralPath vs. wildcards, non-terminating cmdlet errors vs. native exit codes, and output encoding boundaries. Applies only to Agents that can actually execute PowerShell; it does not require switching to PowerShell.",
+    "version": "0.2",
+    "title": "PowerShell execution",
+    "titleZh": "PowerShell 执行指引",
+    "description": "PowerShell 执行指引：PowerShell 版本、参数传递、引号转义、路径、退出状态与文件编码的专项行为。仅当 PowerShell 工具实际可用时生效。",
+    "descriptionEn": "PowerShell execution guidance: PowerShell-specific version, argument-passing, quoting, path, exit-status, and file-encoding behavior. Applies only when the PowerShell tool is actually available.",
     "file": "pwsh-guidance.md",
     "sectionId": "custom:pwsh-guidance",
     "recommendedScope": "global",
-    "position": {
-      "after": "tool:pwsh"
-    },
     "when": {
       "tools": {
         "powershell": true
       }
+    },
+    "position": {
+      "after": "tool:pwsh",
+      "optional": true
     }
   },
   {
-    "id": "builtin:credential-aware-automation",
-    "version": "1.0.0",
-    "title": "Credential-aware automation",
-    "titleZh": "凭证感知自动化",
-    "description": "凭证感知的自动化：用项目既有认证、CLI、SDK 凭证链或运行时注入直接完成授权任务，不把秘密复制进命令参数、日志、diff 或交接；诊断优先取状态与非秘密字段，只在真实需要授权步骤时请用户参与。适用于全部主/子 Agent。",
-    "descriptionEn": "Credential-aware automation: use the project's existing authentication, CLI, SDK credential chain, or runtime injection to complete authorized tasks directly. Do not copy secrets into command arguments, logs, diffs, or handoffs. Prefer status and non-secret fields for diagnosis, and involve the user only when an authorization step is genuinely required. Applies to all main and delegated Agents.",
-    "file": "credential-aware-automation.md",
-    "sectionId": "custom:credential-aware-automation",
-    "recommendedScope": "global"
+    "id": "builtin:agent-collaboration",
+    "version": "0.3",
+    "title": "Agent collaboration",
+    "titleZh": "Agent 协作",
+    "description": "Agent 协作：判断直接执行与委派的收益和成本，编写可独立执行的委派提示词，协调依赖与共享状态并承担集成结果责任。仅对具备实际委派能力的主 Agent 生效。",
+    "descriptionEn": "Agent collaboration: weigh direct execution against delegation, write self-contained delegation prompts, coordinate dependencies and shared state, and own the integrated result. Applies only to main Agents with actual delegation capability.",
+    "file": "agent-collaboration.md",
+    "sectionId": "custom:agent-collaboration",
+    "recommendedScope": "global",
+    "when": {
+      "agent": {
+        "role": "main"
+      },
+      "capabilities": {
+        "delegation": true
+      }
+    },
+    "position": {
+      "after": "custom:workload-discipline",
+      "optional": true
+    }
+  },
+  {
+    "id": "builtin:technical-communication-examples",
+    "version": "0.5",
+    "title": "Technical communication examples",
+    "titleZh": "技术沟通示例",
+    "description": "技术沟通示例：六个自包含的虚构示例，示范不同目的与篇幅的技术沟通。按选定精确 provider/model 作为可选增量启用。",
+    "descriptionEn": "Technical communication examples: six self-contained fictional demonstrations of technical communication for different purposes and lengths. Enabled as an optional increment for a selected exact provider/model.",
+    "file": "technical-communication-examples.md",
+    "sectionId": "custom:technical-communication-examples",
+    "recommendedScope": "model",
+    "position": {
+      "after": "custom:technical-communication"
+    }
   }
 ]
